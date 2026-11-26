@@ -1,0 +1,40 @@
+# FAISS index — large files, stored on HuggingFace, downloaded at runtime
+vector_index.faiss
+metadata.json
+metadata.db
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environments
+.env
+.venv
+venv/
+ENV/
+.local/
+node_modules/
+.env
+dist/
+build/
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+vector_index.faiss
+metadata.json
