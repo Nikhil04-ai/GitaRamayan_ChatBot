@@ -5,6 +5,7 @@ metadata.db
 indexes/
 models/
 .pytest_cache/
+.pytest_tmp/
 
 # Python
 __pycache__/
