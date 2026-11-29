@@ -14,7 +14,7 @@ The code changes are implemented across all five stages. Local verification used
 | 2 | Implemented and covered by failed-build, corruption, ID alignment, atomic transfer, rollback, and concurrent-reader tests |
 | 3 | Canonical references, variant preservation, chunking, filtering, and corpus reporting are implemented. The complete local-model index passed validation and activation |
 | 4 | English, Hindi, and Hinglish retrieval and live answers were evaluated. Initial and final reports include observed failures, source-support review, language and scripture breakdowns, latency, and artifact sizes |
-| 5 | Setup, CLI, documentation, and accessible controls are implemented. Hosted CI passed on fresh Linux runners with Python 3.11 and 3.13. Fresh Windows setup, deployment, and interactive browser checks remain pending |
+| 5 | Setup, CLI, documentation, and accessible controls are implemented. Hosted CI passed on fresh Linux runners with Python 3.11 and 3.13. Local Chrome browser checks passed at desktop and emulated mobile widths. A fresh Windows setup passed on Python 3.11.18. Pinned-release deployment remains pending |
 
 The current audit produces 44,018 chunks and 21,430 canonical passage IDs. The two records with blank translations are reported and excluded from chunks. Fifteen unusual references are preserved and flagged for review. All six original source files are retained.
 
@@ -36,11 +36,15 @@ All 44,018 chunks passed vector, metadata ID, source-count, and checksum validat
 
 The final run recorded 6.054 seconds at p50 and 30.437 seconds at p95. Provider responses vary between runs. The final report retains one temporary generation failure for `gita-hinglish`; retrying that question through the CLI succeeded. The `krishna-work` question retrieved related commentary from Gita 18.45 and 16.15, while the benchmark expects Gita 2.47. The `rama-hindi` answer added Ayodhya as Dasharatha's location, which is absent from its cited Rama profile. That answer is marked partially supported. These measurements cover the supplied 18-case benchmark.
 
-Interactive browser verification was attempted through browser and native computer-use access. The browser connector was unavailable, and native Computer Use stopped because it could not determine the browser URL reliably enough to enforce its policy. Browser screenshots, mobile layout, and focus behavior require a later interactive check. Automated source-rendering and markup checks passed.
+Local browser verification used Playwright with headless Chrome at 1280 × 900 and an emulated 390 × 667 mobile viewport. The live answer to “Explain Gita 2.47” rendered a citation that opened and focused the matching source card. The verse dialog opened by keyboard, kept Tab focus inside, and restored focus on Escape. Testing exposed and verified fixes for mobile sidebar focus on open and after a filter selection, and keyboard scrolling of long verse text. Closing the sidebar by Escape, its close button, and tapping the backdrop passed. Long verse text scrolled inside the dialog without horizontal page overflow. Both desktop and mobile screenshots were reviewed. The mobile checks used browser emulation.
+
+The Windows quick start passed in a fresh copy of the tracked files using a temporary Python 3.11.18 installation and a new virtual environment. Dependency verification, all 91 backend tests, and frontend checks passed. The setup command generated `.env` and downloaded the pinned model. The build generated all embeddings from an empty index directory, validated and activated 44,018 chunks, and took about 53 minutes. `/api/ready` reported the new release ready. Both headless Chrome and the CLI returned live answers citing Bhagavad Gita 2.47. [Windows quick start](README.md)
 
 The implementation and CI fix are published on `main`. The first hosted run exposed a test configuration defect. Pytest used `.pytest_cache/tmp` as its temporary directory, whose parent was absent in a fresh checkout. The same 21 setup errors were reproduced locally from a copy containing only tracked files. The configuration now uses the repository-root `.pytest_tmp` directory, which is ignored by Git. All 91 tests, the corpus audit, and frontend checks then passed from another fresh copy.
 
-The [hosted verification run](https://github.com/Nikhil04-ai/GitaRamayan_ChatBot/actions/runs/46252891694) for commit `97eeeab` passed both Python 3.11 and 3.13 jobs, including dependency installation, backend tests, corpus audit, JavaScript syntax, and frontend regression checks. The workflow is configured in [.github/workflows/checks.yml](.github/workflows/checks.yml). Index publication, pinned-release deployment, fresh Windows setup, and interactive browser verification remain pending.
+The [hosted verification run](https://github.com/Nikhil04-ai/GitaRamayan_ChatBot/actions/runs/46252891694) for commit `97eeeab` passed both Python 3.11 and 3.13 jobs, including dependency installation, backend tests, corpus audit, JavaScript syntax, and frontend regression checks. The workflow is configured in [.github/workflows/checks.yml](.github/workflows/checks.yml). Index publication and pinned-release deployment remain pending.
+
+A local deployment rehearsal copied the three validated production artifacts into an empty directory through the pinned-download path. All three matched the release checksums, and `/api/ready` returned HTTP 200 with 44,018 chunks. The rehearsal used a simulated Hugging Face transfer. The uploader supports cached login and checks that the target is private when passed `--private`. The local suite passed 92 backend tests and the frontend checks.
 
 The findings below describe the original audited commit. Their source links point to that historical code.
 
@@ -158,9 +162,10 @@ Completion checks should verify every returned citation against the retrieved ID
 **Stage 5 — Finish setup and interaction improvements**
 
 - [x] Align dependency declarations and environment examples with the actual web, CLI, and build paths.
-- [ ] Provide a tested Windows quick start and a deployment guide using the validated index-release flow.
+- [x] Verify the Windows quick start in a clean Python 3.11 environment.
+- [ ] Verify the deployment guide by deploying a validated, pinned index release.
 - [x] Fix the setup verifier, CLI sources, provider warnings, hard-coded model label, corpus claims, and readiness display.
-- [ ] Complete keyboard navigation, dialog focus behavior, narrow-screen sidebar behavior, and long-content scrolling.
+- [x] Complete keyboard navigation, dialog focus behavior, narrow-screen sidebar behavior, and long-content scrolling.
 - [x] Add automated regression checks for the confirmed defects and run them in CI.
 
 Completion checks should include a fresh Python 3.11 setup, web and CLI smoke checks, a deployment with a pinned build, keyboard-only use, and narrow-screen browser checks. The documented dataset and source counts should be generated from the validated build.
