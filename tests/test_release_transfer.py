@@ -48,15 +48,31 @@ def test_interrupted_download_keeps_previous_pointer(published):
 
 
 def test_upload_is_one_commit_for_the_complete_pair_and_manifest(published, monkeypatch):
-    monkeypatch.setenv("HF_TOKEN", "synthetic-test-token")
-    monkeypatch.setattr(sys, "argv", ["upload_index.py", "test/index"])
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    monkeypatch.setattr(sys, "argv", ["upload_index.py", "test/index", "--private"])
     api = Mock()
+    api.repo_info.return_value = Mock(private=True)
     api.create_commit.return_value = Mock(oid="b" * 40)
-    with patch("huggingface_hub.HfApi", return_value=api):
+    with (
+        patch("huggingface_hub.get_token", return_value="synthetic-test-token"),
+        patch("huggingface_hub.HfApi", return_value=api) as api_factory,
+    ):
         upload_index.main()
+    api_factory.assert_called_once_with(token="synthetic-test-token")
+    api.create_repo.assert_called_once_with(repo_id="test/index", repo_type="dataset", private=True, exist_ok=True)
     api.create_commit.assert_called_once()
     operations = api.create_commit.call_args.kwargs["operations"]
     assert {operation.path_in_repo for operation in operations} == set(ARTIFACTS)
+
+
+def test_private_upload_refuses_existing_public_dataset(published, monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "synthetic-test-token")
+    monkeypatch.setattr(sys, "argv", ["upload_index.py", "test/index", "--private"])
+    api = Mock()
+    api.repo_info.return_value = Mock(private=False)
+    with patch("huggingface_hub.HfApi", return_value=api), pytest.raises(SystemExit):
+        upload_index.main()
+    api.create_commit.assert_not_called()
 
 
 def test_matching_counts_with_wrong_metadata_ids_are_rejected(published):
