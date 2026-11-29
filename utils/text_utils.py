@@ -1,8 +1,18 @@
 import re
 from typing import List
 
+
+def normalize_citations(answer):
+    pattern = r"[\[\u3010\uff3b]\s*(S[0-9]+(?:\s*[,;]\s*S[0-9]+)*)\s*[\]\u3011\uff3d]"
+    return re.sub(pattern, lambda match: " ".join(
+        f"[{citation}]" for citation in re.findall(r"S[0-9]+", match[1])
+    ), answer)
+
+
 class TextChunker:
     def __init__(self, chunk_size: int = 400, overlap: int = 100):
+        if chunk_size <= 0 or overlap < 0 or overlap >= chunk_size:
+            raise ValueError("Chunk size must be positive and overlap must be smaller than the chunk size")
         self.chunk_size = chunk_size
         self.overlap = overlap
     
@@ -27,6 +37,9 @@ class TextChunker:
             chunk = text[start:end].strip()
             if chunk:
                 chunks.append(chunk)
+
+            if end >= len(text):
+                break
             
             # Move start position with overlap
             start = max(start + 1, end - self.overlap)
@@ -43,8 +56,9 @@ class TextChunker:
         sentence_pattern = r'[.!?।॥]\s+'
         
         # Search backwards from end to start
-        for match in re.finditer(sentence_pattern, text[start:end]):
-            return start + match.end()
+        matches = list(re.finditer(sentence_pattern, text[start:end]))
+        if matches:
+            return start + matches[-1].end()
         
         # If no sentence boundary found, look for other boundaries
         # Look for paragraph breaks

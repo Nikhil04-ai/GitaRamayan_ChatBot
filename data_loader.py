@@ -1,61 +1,34 @@
-#!/usr/bin/env python3
-"""
-Data loader script to initialize the vector database with Hindu texts.
-Run this script to process and load all documents into the vector store.
-"""
+"""Build, inspect, import, or roll back a complete index release."""
 
+import argparse
+import json
 import logging
-import sys
-from services.rag_service import RAGService
+from pathlib import Path
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
+from services.index_manager import adopt_legacy, build_index, rollback
 
-logger = logging.getLogger(__name__)
 
 def main():
-    """Main function to load data into the vector database"""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--force", action="store_true", help="Build and activate a replacement index")
+    parser.add_argument("--rollback", action="store_true", help="Activate the previous validated release")
+    parser.add_argument("--adopt-legacy", action="store_true", help="Import legacy root-level FAISS and SQLite files")
+    parser.add_argument("--embedding-model", help="Embedding model used to create the legacy index")
+    args = parser.parse_args()
     try:
-        logger.info("Starting data loading process...")
-        
-        # Initialize RAG service
-        rag_service = RAGService()
-        
-        # Check if we should force reload
-        force_reload = len(sys.argv) > 1 and sys.argv[1] == '--force'
-        
-        if force_reload:
-            logger.info("Force reload requested")
-        
-        # Initialize database
-        rag_service.initialize_database(force_reload=force_reload)
-        
-        # Get and display statistics
-        stats = rag_service.get_database_stats()
-        logger.info(f"Database initialization completed!")
-        logger.info(f"Total documents: {stats.get('total_documents', 0)}")
-        logger.info(f"Indexed documents: {stats.get('indexed_documents', 0)}")
-        logger.info(f"Status: {stats.get('status', 'unknown')}")
-        
-        # Test search functionality
-        logger.info("Testing search functionality...")
-        test_result = rag_service.search_and_answer("What is dharma?")
-        
-        if test_result.get('answer'):
-            logger.info("Search test successful!")
-            logger.info(f"Test answer preview: {test_result['answer'][:100]}...")
-            logger.info(f"Sources found: {len(test_result.get('sources', []))}")
+        if args.rollback:
+            manifest = rollback()
+        elif args.adopt_legacy:
+            if not args.embedding_model:
+                parser.error("--adopt-legacy requires --embedding-model")
+            manifest = adopt_legacy(Path("vector_index.faiss"), Path("metadata.db"), args.embedding_model)
         else:
-            logger.warning("Search test returned no answer")
-        
-        logger.info("Data loading process completed successfully!")
-        
-    except Exception as e:
-        logger.error(f"Error during data loading: {e}")
-        sys.exit(1)
+            manifest = build_index(force_reload=args.force)
+        print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    except Exception as error:
+        parser.exit(1, f"Index operation failed ({type(error).__name__}). The previous release remains active.\n")
+
 
 if __name__ == "__main__":
     main()

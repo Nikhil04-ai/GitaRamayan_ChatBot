@@ -3,207 +3,110 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DharmaBot — Hindu Sacred Texts AI</title>
+  <title>DharmaBot — Scripture study</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/css/style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
 </head>
 <body>
-
-  <!-- ── Sidebar ── -->
-  <aside class="sidebar" id="sidebar">
+  <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="Close source panel" hidden></button>
+  <aside class="sidebar" id="sidebar" aria-label="Sources and verse lookup">
     <div class="sidebar-brand">
-      <div class="brand-mark">
-        <span class="brand-om">ॐ</span>
-      </div>
-      <div class="brand-info">
-        <span class="brand-name">DharmaBot</span>
-        <span class="brand-version">v2.0 · RAG Pipeline</span>
-      </div>
+      <div class="brand-mark" aria-hidden="true"><span class="brand-om">ॐ</span></div>
+      <div class="brand-info"><span class="brand-name">DharmaBot</span></div>
+      <button class="icon-btn mobile-close" id="sidebarClose" aria-label="Close source panel">×</button>
     </div>
-
-    <nav class="sidebar-nav">
-      <p class="nav-label">Source Filter</p>
-      <button class="nav-item active" data-val="">
-        <span class="nav-icon">◈</span>
-        <span>All Texts</span>
-        <span class="nav-badge">3</span>
-      </button>
-      <button class="nav-item" data-val="bhagavad_gita_qa">
-        <span class="nav-icon nav-gita">◆</span>
-        <span>Bhagavad Gita</span>
-      </button>
-      <button class="nav-item" data-val="ramayana_verses_comprehensive">
-        <span class="nav-icon nav-ramayana">◆</span>
-        <span>Ramayana</span>
-      </button>
-      <button class="nav-item" data-val="mahabharata_characters">
-        <span class="nav-icon nav-mahab">◆</span>
-        <span>Mahabharata</span>
-      </button>
+    <nav class="sidebar-nav" aria-label="Scripture filter">
+      <p class="nav-label">Source filter</p>
+      <button class="nav-item active" data-val="" aria-pressed="true">All texts</button>
+      {% for key, label in scripture_labels.items() %}
+      <button class="nav-item" data-val="{{ key }}" aria-pressed="false">{{ label }}</button>
+      {% endfor %}
     </nav>
-
     <div class="sidebar-divider"></div>
-
-    <div class="sidebar-section">
-      <p class="nav-label">Verse Lookup</p>
-      <div class="verse-form">
-        <div class="verse-row">
-          <input id="verseChapter" class="verse-input" type="number" placeholder="Ch." min="1" />
-          <span class="verse-dot">·</span>
-          <input id="verseVerse" class="verse-input" type="number" placeholder="Vs." min="1" />
+    <section class="sidebar-section" aria-label="Verse lookup">
+      <p class="nav-label">Verse lookup</p>
+      <form class="verse-form" id="verseForm">
+        <label for="verseScripture">Scripture</label>
+        <select id="verseScripture" class="verse-select">
+          <option value="gita">Bhagavad Gita</option><option value="ramayana">Ramayana</option>
+        </select>
+        <div id="kandaField" hidden>
+          <label for="verseKanda">Kanda</label>
+          <select id="verseKanda" class="verse-select">
+            {% for key, label in kandas.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+          </select>
         </div>
-        <button class="verse-btn" id="verseLookup">Lookup Verse →</button>
-      </div>
-    </div>
-
+        <div class="verse-row">
+          <label class="sr-only" for="verseChapter">Chapter or sarga</label>
+          <input id="verseChapter" class="verse-input" type="number" placeholder="Chapter" min="1" max="1000" required />
+          <span class="verse-dot" aria-hidden="true">·</span>
+          <label class="sr-only" for="verseVerse">Verse or shloka</label>
+          <input id="verseVerse" class="verse-input" type="number" placeholder="Verse" min="1" max="100000" required />
+        </div>
+        <button class="verse-btn" id="verseLookup" type="submit">Look up verse →</button>
+        <p id="verseStatus" class="inline-status" role="status"></p>
+      </form>
+    </section>
     <div class="sidebar-divider"></div>
-
-    <div class="sidebar-section">
-      <p class="nav-label">Suggested Queries</p>
+    <section class="sidebar-section" aria-label="Suggested questions">
+      <p class="nav-label">Suggested questions</p>
       <ul class="prompt-list">
-        <li class="prompt-item" data-q="What is the meaning of dharma in the Bhagavad Gita?">
-          <span class="prompt-tag">Philosophy</span>
-          What is dharma?
-        </li>
-        <li class="prompt-item" data-q="What does Krishna teach Arjuna about duty and action?">
-          <span class="prompt-tag">Teaching</span>
-          Krishna on duty
-        </li>
-        <li class="prompt-item" data-q="Who is Hanuman and what is his role in the Ramayana?">
-          <span class="prompt-tag">Character</span>
-          Who is Hanuman?
-        </li>
-        <li class="prompt-item" data-q="What is the significance of moksha in Hindu philosophy?">
-          <span class="prompt-tag">Concept</span>
-          Significance of moksha
-        </li>
-        <li class="prompt-item" data-q="Describe the relationship between the Pandavas and Kauravas">
-          <span class="prompt-tag">Story</span>
-          Pandavas vs Kauravas
-        </li>
-        <li class="prompt-item" data-q="What does the Bhagavad Gita say about the eternal soul?">
-          <span class="prompt-tag">Atman</span>
-          The eternal soul
-        </li>
+        <li><button class="prompt-item" data-q="What does Krishna teach about duty in Gita 2.47?">Krishna on duty</button></li>
+        <li><button class="prompt-item" data-q="Who is Hanuman in the Ramayana?">Who is Hanuman?</button></li>
+        <li><button class="prompt-item" data-q="Explain Gita 2.20.">The eternal soul</button></li>
       </ul>
-    </div>
-
+    </section>
     <div class="sidebar-footer">
-      <div class="db-status" id="dbStatus">
-        <span class="status-dot" id="statusDot"></span>
-        <span id="statusText">Checking…</span>
-      </div>
-      <button class="icon-btn" id="statsToggle" title="Database Stats">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-      </button>
+      <div class="db-status"><span class="status-dot" id="statusDot" aria-hidden="true"></span><span id="statusText">Checking index…</span></div>
+      <button class="icon-btn" id="statsToggle" aria-label="Show database statistics" aria-expanded="false" aria-controls="statsDrawer">ⓘ</button>
     </div>
   </aside>
-
-  <!-- ── Main ── -->
-  <main class="main">
-
-    <!-- Top bar -->
+  <main class="main" id="mainContent">
     <header class="topbar">
-      <button class="sidebar-toggle" id="sidebarToggle">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-      </button>
-      <div class="topbar-breadcrumb">
-        <span class="breadcrumb-root">DharmaBot</span>
-        <span class="breadcrumb-sep">/</span>
-        <span class="breadcrumb-active" id="breadcrumbFilter">All Texts</span>
-      </div>
-      <div class="topbar-actions">
-        <div class="model-badge">
-          <span class="model-dot"></span>
-          Mixtral 8x7B · OpenRouter
-        </div>
-        <button class="btn-outline" id="clearChat">Clear</button>
-      </div>
+      <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle source panel" aria-controls="sidebar" aria-expanded="true">☰</button>
+      <div class="topbar-breadcrumb"><span class="breadcrumb-root">DharmaBot</span><span class="breadcrumb-sep">/</span><span class="breadcrumb-active" id="breadcrumbFilter">All texts</span></div>
+      <button class="btn-outline" id="clearChat">Clear chat</button>
     </header>
-
-    <!-- Stats drawer -->
-    <div class="stats-drawer" id="statsDrawer">
+    <div class="stats-drawer" id="statsDrawer" inert>
       <div class="stats-row">
-        <div class="stat-item">
-          <span class="stat-num" id="statDocs">—</span>
-          <span class="stat-lbl">Documents</span>
-        </div>
-        <div class="stat-item">
-          <span class="stat-num" id="statIndexed">—</span>
-          <span class="stat-lbl">Indexed Vectors</span>
-        </div>
-        <div class="stat-item">
-          <span class="stat-num" id="statStatus">—</span>
-          <span class="stat-lbl">Store Status</span>
-        </div>
-        <button class="init-btn" id="initDb">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          Initialize DB
-        </button>
+        <div class="stat-item"><span class="stat-num" id="statDocs">—</span><span class="stat-lbl">Passage chunks</span></div>
+        <div class="stat-item"><span class="stat-num" id="statIndexed">—</span><span class="stat-lbl">Indexed vectors</span></div>
+        <div class="stat-item"><span class="stat-num" id="statStatus">—</span><span class="stat-lbl">Index status</span></div>
       </div>
     </div>
-
-    <!-- Chat -->
     <div class="chat-wrap">
-      <div class="messages" id="messages">
-
-        <!-- Welcome card -->
+      <div class="messages" id="messages" role="log" aria-label="Conversation" aria-live="polite">
         <div class="welcome-card">
-          <div class="welcome-om">ॐ</div>
-          <h1 class="welcome-title">Hindu Sacred Texts Intelligence</h1>
-          <p class="welcome-sub">Powered by RAG · Mixtral 8x7B · FAISS Vector Search</p>
-          <div class="welcome-chips">
-            <span class="chip">Bhagavad Gita</span>
-            <span class="chip">Ramayana</span>
-            <span class="chip">Mahabharata</span>
-            <span class="chip" id="docCountChip">Loading…</span>
-          </div>
-          <p class="welcome-desc">Ask questions about characters, verses, philosophical concepts, or the teachings of these sacred epics. Use the sidebar to filter by text or look up a specific verse.</p>
+          <div class="welcome-om" aria-hidden="true">ॐ</div>
+          <h1 class="welcome-title">Explore the sacred texts</h1>
+          <p class="welcome-desc">Ask about the Bhagavad Gita, six Ramayana kandas, and Mahabharata characters. Open the cited passages to read the supporting text.</p>
+          <div class="welcome-chips"><span class="chip" id="docCountChip">Checking index…</span></div>
         </div>
-
       </div>
     </div>
-
-    <!-- Input -->
     <div class="input-area">
+      <p id="liveStatus" class="inline-status" role="status"></p>
       <div class="input-box">
-        <textarea
-          id="chatInput"
-          class="chat-textarea"
-          placeholder="Ask about the Bhagavad Gita, Ramayana, or Mahabharata…"
-          rows="1"
-        ></textarea>
+        <label class="sr-only" for="chatInput">Your scripture question</label>
+        <textarea id="chatInput" class="chat-textarea" placeholder="Ask a question about the texts…" rows="1" maxlength="{{ max_question_length }}" aria-describedby="inputHint charCount"></textarea>
         <div class="input-controls">
-          <span class="char-count" id="charCount">0</span>
-          <button class="send-btn" id="sendBtn">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-            Send
-          </button>
+          <span class="char-count" id="charCount">0 / {{ max_question_length }}</span>
+          <button class="btn-outline" id="cancelRequest" hidden>Cancel</button>
+          <button class="send-btn" id="sendBtn">Send</button>
         </div>
       </div>
-      <p class="input-hint"><kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for new line · <kbd>Esc</kbd> to clear</p>
+      <p class="input-hint" id="inputHint"><kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for a new line</p>
     </div>
-
   </main>
-
-  <!-- Verse modal -->
-  <div class="modal-backdrop" id="verseModal">
-    <div class="modal">
-      <div class="modal-head">
-        <div>
-          <p class="modal-eyebrow">Verse Lookup</p>
-          <h3 class="modal-title" id="modalRef">Chapter — · Verse —</h3>
-        </div>
-        <button class="modal-close" id="modalClose">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
+  <div class="modal-backdrop" id="verseModal" aria-hidden="true" inert>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalRef">
+      <div class="modal-head"><h2 class="modal-title" id="modalRef">Verse</h2><button class="modal-close" id="modalClose" aria-label="Close verse">×</button></div>
       <div class="modal-body" id="modalBody"></div>
-    </div>
+    </section>
   </div>
-
-  <script src="/static/js/app.js"></script>
+  <script id="sourceSettings" type="application/json">{{ source_settings|tojson }}</script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

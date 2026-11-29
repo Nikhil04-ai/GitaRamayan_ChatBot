@@ -1,125 +1,124 @@
-# Hindu Texts Q&A System
+**GitaRamayan ChatBot**
 
-## Overview
+Ask questions about the supplied Bhagavad Gita, six Ramayana kandas, and Mahabharata character profiles. The Flask app retrieves passages with FAISS, keeps metadata in SQLite, and generates answers with validated passage citations. The same services power the web interface and CLI.
 
-This is a Retrieval-Augmented Generation (RAG) system that provides AI-powered semantic search and question-answering capabilities for Hindu religious texts. The system processes and indexes sacred texts including the Bhagavad Gita, Ramayana, and Mahabharata, allowing users to ask questions in natural language and receive contextually relevant answers with proper citations from the original sources.
+**Corpus and references**
 
-## User Preferences
+All original documents are in `attached_assets/`. The six active source files are defined in `services/sources.py`. They contain 700 Gita verses in two complementary datasets, two Ramayana verse collections, 74 Ramayana character profiles, and 249 Mahabharata character profiles. The Ramayana collections cover Bala, Ayodhya, Aranya, Kishkindha, Sundara, and Yuddha kandas.
 
-Preferred communication style: Simple, everyday language.
+The processor merges matching Gita translations with their questions and commentary, preserves alternate Ramayana wording and partial/grouped references, and reports data anomalies. The current corpus audit produces 44,018 chunks and 21,430 canonical passage references. It reports two blank translations and 15 references requiring numbering review. Source files remain the provenance record. Translator attribution and reuse terms require review.
 
-## System Architecture
+**Windows quick start**
 
-### Web Framework Architecture
-- **Flask-based web application** with Blueprint organization for modular route management
-- **RESTful API endpoints** for search functionality and verse lookup
+Install Python 3.11 or newer. Run these commands from the repository folder in PowerShell.
 
-### RAG (Retrieval-Augmented Generation) Pipeline
-- **Document Processing Layer**: Handles multiple file formats (CSV, TXT, JSON) containing religious texts
-- **Text Chunking Strategy**: Splits documents into 400-token chunks with 100-token overlap for optimal retrieval
-- **Embedding Generation**: Uses Mistral AI's embedding model for semantic understanding
-- **Vector Storage**: Qdrant vector database for efficient similarity search
-- **Answer Generation**: Combines retrieved context with LLM prompting for accurate responses
-
-### Data Processing Architecture
-- **Multi-format ingestion**: Processes CSV files with Q&A pairs, plain text editions, and JSON verse collections
-- **Metadata preservation**: Maintains chapter, verse, and source information for proper citation
-- **Content normalization**: Handles Sanskrit text, translations, explanations, and related questions
-- **Chunking with overlap**: Ensures context preservation across document boundaries
-
-### Service Layer Design
-- **RAGService**: Central orchestrator managing the complete question-answering workflow
-- **DocumentProcessor**: Handles file parsing and text preparation for multiple formats
-- **VectorStore**: Abstracts Qdrant operations for document storage and retrieval
-- **APIClient**: Manages external API calls with fallback mechanisms between providers
-
-### Configuration Management
-- **Environment-based configuration** using the Config class for API keys and settings
-- **Flexible model selection** supporting both Mistral AI and OpenRouter as LLM providers
-- **Tunable parameters** for chunk size, similarity thresholds, and retrieval settings
-
-## External Dependencies
-
-### AI/ML Services
-- **Mistral AI**: Primary provider for text embeddings and language model inference
-- **OpenRouter**: Fallback service for embeddings and chat completions when Mistral is unavailable
-- Both services provide hosted model access without requiring local model downloads
-
-### Vector Database
-- **Qdrant**: Vector database for storing document embeddings and performing similarity search
-- Supports both cloud-hosted and self-hosted deployment options
-- Configured for cosine similarity with 1024-dimensional embeddings
-
-### Python Libraries
-- **Flask**: Web framework with Blueprint support and template rendering
-- **Pandas**: Data processing for CSV files containing verses and Q&A pairs
-- **Requests**: HTTP client for external API communication
-- **Qdrant Client**: Python SDK for vector database operations
-
-### Development and Deployment
-- **Environment Variables**: Secure management of API keys and configuration
-- **Logging**: Comprehensive logging throughout the application stack
-- **Error Handling**: Graceful fallbacks and user-friendly error messages
-- **WSGI Deployment**: Production-ready setup with ProxyFix middleware
-
-## Environment Variables
-
-Copy `.env.example` to `.env` and fill in:
-
-| Variable | Required | Purpose |
-|----------|----------|---------|
-| `MISTRAL_API_KEY` | Yes | Real embeddings (`mistral-embed`). Used both when building the index **and** to embed every query at runtime. |
-| `GEMINI_API_KEY` | Yes | Primary answer generation. |
-| `GEMINI_MODEL` | No | Answer model. Defaults to `gemini-2.5-flash`. |
-| `OPENROUTER_API_KEY` | No | Optional fallback answer generator (Mixtral 8x7B). |
-| `HF_REPO_ID` | Deploy | HuggingFace dataset repo holding the prebuilt index. |
-| `HF_TOKEN` | If private | HuggingFace token; needed only if the index repo is private. |
-| `PORT` | No | Port for the dev server (`main.py`). Defaults to `5000`. |
-| `FLASK_DEBUG` | No | `true` to enable Flask debug mode locally. Defaults to off. |
-| `LOG_LEVEL` | No | Log verbosity. Defaults to `INFO` (use `DEBUG` locally; avoid in prod — DEBUG logs the API key in request URLs). |
-| `SESSION_SECRET` | No | Flask session secret. |
-
-## Local Development
-
-```bash
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt   # Windows
-# source .venv/bin/activate && pip install -r requirements.txt   # macOS/Linux
-
-# Build the FAISS index from attached_assets/ (needs MISTRAL_API_KEY):
-python -c "from services.rag_service import RAGService; RAGService().initialize_database(force_reload=True)"
-
-python main.py   # serves on http://localhost:5000  (override with PORT)
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe setup_local.py --create-env
 ```
 
-## The Vector Index
+Open `.env` and set `EMBEDDING_PROVIDER=local` for CPU embeddings. Configure at least one answer provider. The answer selection order is Groq, Gemini, then OpenRouter. Existing environment variables take precedence over values in the file. The setup command preserves an existing environment file.
 
-The index (`vector_index.faiss` + `metadata.db`, ~97 MB total) is **not** committed to git.
-It is stored on a HuggingFace dataset repo and pulled at deploy time.
+```powershell
+.\.venv\Scripts\python.exe setup_local.py --download-model
+.\.venv\Scripts\python.exe data_loader.py
+.\.venv\Scripts\python.exe main.py
+```
 
-- The FAISS index uses **8-bit scalar quantization** (~45 MB) and metadata lives in an
-  on-disk **SQLite** database, so the serving process stays around ~120 MB RAM and fits
-  a 512 MB (free) instance.
-- **Publish** a freshly built index: `python upload_index.py` (needs `HF_TOKEN` with write access).
-- **Download** happens automatically on deploy via `download_index.py`.
+Open http://127.0.0.1:5000. Local mode downloads a pinned public multilingual-e5-small model and tokenizer into the ignored models directory. The 118 MB quantized ONNX model runs on CPU in batches of eight. Local embedding generation uses the laptop's resources. Completed build batches are cached under indexes so an interrupted build can reuse them. A missing model, failed batch, or invalid source stops activation. A valid previous build stays available.
 
-> Rebuild + re-upload the index whenever the corpus or embedding model changes,
-> or production will serve a stale index.
+On macOS or Linux, create the environment with `python3 -m venv .venv`, activate it, then run the same Python commands. The `pyproject.toml` dependencies come from `requirements.txt`. Development and deployment run from the repository root.
 
-## Deploying on Render
+**Configuration**
 
-The repo includes `render.yaml` (Blueprint). Steps:
+| Setting | Purpose |
+| --- | --- |
+| EMBEDDING_PROVIDER | Set local for multilingual-e5-small, gemini for gemini-embedding-001, or mistral for mistral-embed. Existing configurations default to mistral when this setting is absent |
+| MISTRAL_API_KEY | Embedding key when EMBEDDING_PROVIDER=mistral |
+| GROQ_API_KEY | First answer provider when configured |
+| GEMINI_API_KEY | Embedding key when EMBEDDING_PROVIDER=gemini, also an answer provider |
+| OPENROUTER_API_KEY | Next answer provider when configured |
+| GROQ_MODEL / GEMINI_MODEL | Override the configured answer model |
+| INDEX_DIR | Optional absolute directory for index releases, defaults to indexes under the repo |
+| HF_REPO_ID | Hugging Face dataset repository used for index releases |
+| HF_INDEX_REVISION | Full 40-character commit SHA printed by the upload command |
+| HF_TOKEN | Write access for upload, read access for a private download |
+| MAX_QUESTION_LENGTH | Maximum question length, defaults to 2000 characters |
+| REQUEST_TIMEOUT_SECONDS | Shared provider deadline, defaults to 35 seconds |
+| SEARCH_RATE_LIMIT | Searches per client per minute per worker, defaults to 20, use 0 to disable |
+| TRUST_PROXY | Trust one reverse proxy's forwarded headers when explicitly enabled |
+| SIMILARITY_THRESHOLD | Retrieval cutoff, defaults to 0.65 and needs benchmark calibration |
+| PORT | Local server port, defaults to 5000 |
 
-1. **New → Web Service** and connect this GitHub repo; Render auto-detects `render.yaml`.
-2. **Instance type: Free (512 MB) works** thanks to the quantized index + SQLite metadata
-   (serving footprint ~120 MB). A paid always-on tier avoids cold-start re-downloads.
-3. Set the secret env vars (marked `sync: false`) in the dashboard:
-   `MISTRAL_API_KEY`, `GEMINI_API_KEY` (and `GEMINI_MODEL=gemini-2.5-flash`).
-   Set `HF_TOKEN` only if the index repo is private.
-4. Deploy. Boot runs `download_index.py` (pulls the index from HuggingFace) then
-   gunicorn. The `/api/stats` health check turns green once the index is loaded.
+Exact verse lookup uses local metadata independently of the embedding service. Answer generation requires a configured provider. The ready endpoint reports the validated index separately from configured provider capabilities.
 
-Notes:
-- Every query embeds via the Mistral API, so `MISTRAL_API_KEY` must be set in production.
-- Gemini free-tier quotas apply; heavy traffic may hit `429`. Enable billing on the
-  Google project for a reliable public deployment.
+Local embeddings use 384 dimensions, passage and query prefixes, masked mean pooling, and L2 normalization. Gemini and Mistral use 1024 dimensions with L2 normalization. Gemini uses RETRIEVAL_DOCUMENT for corpus passages and RETRIEVAL_QUERY for search questions. Set EMBEDDING_PROVIDER=gemini with GEMINI_API_KEY to use the available Gemini API quota. Gemini responses supply retry delays when throttled. Changing providers requires a new index build. Provider, model, and local model revision validation reject an incompatible release.
+
+**Index maintenance and rollback**
+
+Every build has its own directory containing `vector_index.faiss`, `metadata.db`, and `manifest.json`. The manifest records embedding configuration, raw-source checksums, source coverage, anomaly reports, and artifact checksums. Activation replaces one pointer after validation. Serving opens SQLite read-only and refreshes readers when the pointer changes.
+
+```powershell
+.\.venv\Scripts\python.exe data_loader.py --force
+.\.venv\Scripts\python.exe data_loader.py --rollback
+```
+
+Failed staging directories can be inspected without changing the active release. The build lock is released when the process exits. Keep previous release directories available while readers use them.
+
+For a legacy root-level FAISS and SQLite pair, confirm which embedding model created it and import it explicitly.
+
+```powershell
+.\.venv\Scripts\python.exe data_loader.py --adopt-legacy --embedding-model mistral-embed
+```
+
+Import verifies dimensions, IDs, and metadata integrity. The model argument records the operator's attestation. Old hash-embedding builds require a rebuild with real embeddings.
+
+**Publishing and deployment**
+
+`upload_index.py` publishes all three artifacts in one Hugging Face dataset commit. It prints the immutable revision for deployment.
+
+```powershell
+.\.venv\Scripts\python.exe upload_index.py your-account/your-index
+```
+
+Set `HF_REPO_ID` and `HF_INDEX_REVISION` on Render and configure the answer provider keys. Set EMBEDDING_PROVIDER to the provider recorded in the published index. Set `HF_TOKEN` for a private dataset. The included `render.yaml` downloads the local model during its build, downloads the pinned index release at startup, validates it, and runs one Gunicorn worker with four threads. Its health check uses `/api/ready`. Enable trusted proxy handling only for the intended reverse proxy topology.
+
+A warm start verifies the selected release. A different revision downloads into a staging directory before activation. Required RAM, response latency, and traffic capacity need measurements on the chosen instance. Additional workers have independent rate-limit counters.
+
+**CLI and API**
+
+```powershell
+.\.venv\Scripts\python.exe backend_chatbot.py --stats
+.\.venv\Scripts\python.exe backend_chatbot.py -q "Explain Gita 2.47" --source gita
+.\.venv\Scripts\python.exe backend_chatbot.py --verse 1 1 --scripture ramayana --kanda ayodhya
+.\.venv\Scripts\python.exe backend_chatbot.py -q "Who is Hanuman?" --source ramayana --json
+```
+
+| Endpoint | Behavior |
+| --- | --- |
+| POST /api/search | JSON question and optional source_filter, returns status, answer, sources, and retrieval_score |
+| GET /api/verse/2/47 | Legacy two-field lookup defaults to the Bhagavad Gita |
+| GET /api/verse/1/1?scripture=ramayana&kanda=bala | Ramayana lookup with full identity |
+| GET /api/stats | Counts and configured service capabilities |
+| GET /api/ready | HTTP 200 for a validated index, HTTP 503 when unavailable |
+| GET /api/sources | Source definitions and supported kandas |
+
+The API uses explicit unavailable states for provider and index failures. It retains `confidence` as a compatibility field for retrieval similarity. Human review determines factual support and interpretation quality.
+
+**Verification and evaluation**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pytest
+.\.venv\Scripts\python.exe -m pytest -q
+node tests/test_frontend.cjs
+.\.venv\Scripts\python.exe evaluate.py --corpus-only --output evaluation/corpus_report.json
+.\.venv\Scripts\python.exe evaluate.py --retrieval-only --output evaluation/retrieval_baseline.json
+.\.venv\Scripts\python.exe evaluate.py --output evaluation/baseline.json
+```
+
+The benchmark covers English, Hindi, Hinglish, aliases, exact references, source filters, unsupported questions, and ambiguous lookups. Reports include retrieval hits at five, expected statuses, returned-answer rate, citation ID validity, language and scripture breakdowns, latency, index artifact sizes, and a manual answer-support field. Expected-term matching is a diagnostic. Review the cited passages to judge whether each claim is supported. Rerunning evaluation replaces the report and resets manual review fields.
+
+A report with mode `blocked` identifies missing live prerequisites and leaves accuracy fields empty. The corpus audit runs without provider calls. CI runs regression tests and the corpus audit on Python 3.11 and 3.13.
+
+The improvement work and remaining live checks are tracked in [plan.md](plan.md). Qdrant's older standalone module is retained for reference and has an optional dependency group.

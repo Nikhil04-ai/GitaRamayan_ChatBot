@@ -1,65 +1,56 @@
-"""
-Downloads the FAISS vector index and metadata from HuggingFace on startup.
-Runs before gunicorn starts (see render.yaml startCommand).
-Skips download if files are already present (warm restart / local dev).
-"""
-import os
-import sys
-import time
+"""Download and activate artifacts from one immutable Hugging Face revision."""
 
-FAISS_FILE = "vector_index.faiss"
-META_FILE  = "metadata.db"   # SQLite metadata store (disk-backed, low memory)
-REQUIRED   = [FAISS_FILE, META_FILE]
+import os
+import re
+import uuid
+from pathlib import Path
+
+from dotenv import load_dotenv
+from filelock import FileLock
+
+from config import Config
+from services.index_manager import ARTIFACTS, _activate, active_directory, validate_release
+
+load_dotenv()
 
 
 def download():
-    repo_id = os.environ.get("HF_REPO_ID", "").strip()
-
-    # Local dev: files already exist, skip entirely
-    if all(os.path.exists(f) for f in REQUIRED):
-        print("[index] Index files already present — skipping download.")
-        return
-
-    if not repo_id:
-        print("[index] ERROR: HF_REPO_ID env var not set and index files are missing.")
-        print("[index]        Set HF_REPO_ID=<username>/dharmabot-index in Render env vars.")
-        sys.exit(1)
-
-    try:
+    root = Config.INDEX_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    revision = os.getenv("HF_INDEX_REVISION", "").strip()
+    repo_id = os.getenv("HF_REPO_ID", "").strip()
+    with FileLock(str(root / ".release.lock"), timeout=0):
+        current = active_directory(root)
+        if not revision:
+            if current:
+                validate_release(current)
+                print("Using the validated local index release.")
+                return
+            raise ValueError("Set HF_REPO_ID and HF_INDEX_REVISION to a complete published build")
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", revision):
+            raise ValueError("HF_INDEX_REVISION must be a full immutable commit SHA")
+        if not repo_id:
+            raise ValueError("Set HF_REPO_ID")
+        directory = root / ("hf-" + revision.lower())
+        if directory.exists():
+            validate_release(directory)
+            _activate(directory, root)
+            return
         from huggingface_hub import hf_hub_download
-    except ImportError:
-        print("[index] ERROR: huggingface_hub not installed. Add it to requirements.txt.")
-        sys.exit(1)
-
-    hf_token = os.environ.get("HF_TOKEN") or None  # optional, needed for private repos
-
-    for filename in REQUIRED:
-        if os.path.exists(filename):
-            size_mb = os.path.getsize(filename) / 1_048_576
-            print(f"[index] ✓ {filename} already present ({size_mb:.1f} MB), skipping.")
-            continue
-
-        print(f"[index] ⬇  Downloading {filename} from {repo_id} ...")
-        t0 = time.time()
-        try:
-            cached_path = hf_hub_download(
-                repo_id=repo_id,
-                filename=filename,
-                repo_type="dataset",
-                token=hf_token,
-                local_dir=".",
-                local_dir_use_symlinks=False,
-            )
-        except Exception as e:
-            print(f"[index] ERROR downloading {filename}: {e}")
-            sys.exit(1)
-
-        elapsed = time.time() - t0
-        size_mb = os.path.getsize(filename) / 1_048_576
-        print(f"[index] ✓ {filename} ready ({size_mb:.1f} MB, {elapsed:.1f}s)")
-
-    print("[index] All index files ready.")
+        staging = root / (".download-" + uuid.uuid4().hex)
+        staging.mkdir()
+        for filename in ARTIFACTS:
+            hf_hub_download(repo_id=repo_id, repo_type="dataset", revision=revision,
+                            filename=filename, token=os.getenv("HF_TOKEN") or None,
+                            local_dir=str(staging))
+        validate_release(staging)
+        staging.rename(directory)
+        _activate(directory, root)
+        print("Validated and activated index revision " + revision)
 
 
 if __name__ == "__main__":
-    download()
+    try:
+        download()
+    except Exception as error:
+        raise SystemExit(f"Index download failed ({type(error).__name__}). Check the configured build and revision.")

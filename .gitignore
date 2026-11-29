@@ -2,6 +2,9 @@
 vector_index.faiss
 metadata.json
 metadata.db
+indexes/
+models/
+.pytest_cache/
 
 # Python
 __pycache__/

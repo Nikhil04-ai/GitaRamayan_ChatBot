@@ -1,348 +1,296 @@
 'use strict';
 
-// ── State ─────────────────────────────────────────────────────────────────
-let activeFilter = '';
-let isLoading = false;
-
-// ── DOM ───────────────────────────────────────────────────────────────────
-const messagesEl    = document.getElementById('messages');
-const chatInput     = document.getElementById('chatInput');
-const sendBtn       = document.getElementById('sendBtn');
-const charCount     = document.getElementById('charCount');
-const statsToggle   = document.getElementById('statsToggle');
-const statsDrawer   = document.getElementById('statsDrawer');
-const initDbBtn     = document.getElementById('initDb');
-const verseLookupBtn= document.getElementById('verseLookup');
-const verseModal    = document.getElementById('verseModal');
-const modalClose    = document.getElementById('modalClose');
+const settings = JSON.parse(document.getElementById('sourceSettings').textContent);
+const messagesEl = document.getElementById('messages');
+const chatInput = document.getElementById('chatInput');
+const sendBtn = document.getElementById('sendBtn');
+const cancelBtn = document.getElementById('cancelRequest');
+const sidebar = document.getElementById('sidebar');
 const sidebarToggle = document.getElementById('sidebarToggle');
-const sidebar       = document.getElementById('sidebar');
-const clearChat     = document.getElementById('clearChat');
-const statusDot     = document.getElementById('statusDot');
-const statusText    = document.getElementById('statusText');
-const breadcrumbFilter = document.getElementById('breadcrumbFilter');
+const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+const verseModal = document.getElementById('verseModal');
+const modalClose = document.getElementById('modalClose');
+const liveStatus = document.getElementById('liveStatus');
+const mobile = window.matchMedia('(max-width: 768px)');
+const welcomeTemplate = document.querySelector('.welcome-card').cloneNode(true);
+let activeFilter = '';
+let activeRequest = null;
+let verseRequest = null;
+let previousFocus = null;
+let sourceCounter = 0;
 
-// ── Utilities ─────────────────────────────────────────────────────────────
-function escHtml(s) {
-  return String(s)
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
-    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function escHtml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function formatAnswer(text) {
+  text = escHtml(text ?? '');
   text = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/\*(.*?)\*/g, '<em>$1</em>');
-  const paras = text.split(/\n{2,}/);
-  return paras.map(p => `<p>${p.replace(/\n/g,'<br/>')}</p>`).join('');
+  text = text.replace(/\[(S[1-9]\d*)\]/g,
+    '<button class="citation-link" data-citation="$1" aria-label="Read passage $1">[$1]</button>');
+  return text.split(/\n{2,}/).map(p => '<p>' + p.replace(/\n/g, '<br/>') + '</p>').join('');
 }
 
 function scrollToBottom() {
   messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: 'smooth' });
 }
 
-function setLoading(val) {
-  isLoading = val;
-  sendBtn.disabled = val;
-  chatInput.disabled = val;
+function setLoading(value) {
+  sendBtn.disabled = value;
+  cancelBtn.hidden = !value;
+  liveStatus.textContent = value ? 'Searching the texts...' : '';
+  messagesEl.setAttribute('aria-busy', String(value));
 }
 
-// ── Message builders ──────────────────────────────────────────────────────
+function setSidebar(open) {
+  sidebar.classList.toggle('collapsed', !open);
+  sidebar.inert = !open;
+  sidebarToggle.setAttribute('aria-expanded', String(open));
+  sidebarBackdrop.hidden = !open || !mobile.matches;
+}
+
 function appendUserMsg(text) {
-  const el = document.createElement('div');
-  el.className = 'message user-message';
-  el.innerHTML = `
-    <div class="user-avatar">👤</div>
-    <div class="msg-bubble">${escHtml(text)}</div>`;
-  messagesEl.appendChild(el);
+  const element = document.createElement('div');
+  element.className = 'message user-message';
+  element.innerHTML = '<div class="user-avatar" aria-hidden="true">You</div><div class="msg-bubble">' + escHtml(text) + '</div>';
+  messagesEl.appendChild(element);
   scrollToBottom();
 }
-
-function appendTyping() {
-  const el = document.createElement('div');
-  el.className = 'message bot-message typing-indicator';
-  el.id = 'typingEl';
-  el.innerHTML = `
-    <div class="bot-avatar">ॐ</div>
-    <div class="msg-bubble">
-      <div class="t-dot"></div>
-      <div class="t-dot"></div>
-      <div class="t-dot"></div>
-    </div>`;
-  messagesEl.appendChild(el);
-  scrollToBottom();
-}
-
-function removeTyping() {
-  document.getElementById('typingEl')?.remove();
-}
-
-const SOURCE_LABELS = {
-  'bhagavad_gita_qa':             'Bhagavad Gita',
-  'processed_gita':               'Bhagavad Gita',
-  'ramayana_verses_comprehensive': 'Ramayana',
-  'ramayana_iyd_dataset':         'Ramayana',
-  'ramayana_characters':          'Ramayana Characters',
-  'mahabharata_characters':       'Mahabharata Characters',
-};
 
 function buildSourcesHtml(sources) {
-  if (!sources || !sources.length) return '';
-  const uid = 'src-' + Date.now();
-  const rows = sources.map((s, i) => {
-    const label = SOURCE_LABELS[s.source] || s.source;
-    const ref   = (s.chapter && s.verse) ? `Ch.${s.chapter} · Vs.${s.verse}` : (s.chapter ? `Ch.${s.chapter}` : '');
-    const snip  = s.translation || s.text || '';
-    const pct   = Math.round((s.score || 0) * 100);
-    return `
-      <div class="src-card">
-        <div class="src-card-head">
-          <div class="src-card-meta">
-            <span class="src-tag">${escHtml(label)}</span>
-            ${ref ? `<span class="src-ref">${escHtml(ref)}</span>` : ''}
-          </div>
-          <span class="src-score">${pct}%</span>
-        </div>
-        ${snip ? `<p class="src-snip">${escHtml(snip.slice(0, 240))}${snip.length > 240 ? '…' : ''}</p>` : ''}
-      </div>`;
+  if (!sources?.length) return '';
+  const uid = 'sources-' + (++sourceCounter);
+  const cards = sources.map(source => {
+    const label = settings.sources[source.source]?.label || source.source;
+    const reference = source.reference || source.chapter + '.' + source.verse;
+    const excerpt = source.text || source.translation || '';
+    return [
+      '<article class="src-card" data-citation="' + escHtml(source.citation_id || '') + '" tabindex="-1">',
+      '<div class="src-card-head"><div class="src-card-meta">',
+      '<span class="src-tag">[' + escHtml(source.citation_id || '') + '] ' + escHtml(label) + '</span>',
+      '<span class="src-ref">' + escHtml(reference) + '</span></div></div>',
+      source.edition ? '<p class="source-edition">Edition ' + escHtml(source.edition) + '</p>' : '',
+      source.reference_status === 'requires_review' ? '<p class="inline-status">Source numbering requires review.</p>' : '',
+      '<p class="src-snip">' + escHtml(excerpt) + '</p></article>',
+    ].join('');
   }).join('');
-
-  return `
-    <div class="sources-section">
-      <button class="sources-toggle" data-target="${uid}">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-        View ${sources.length} Source${sources.length > 1 ? 's' : ''}
-      </button>
-      <div class="sources-list" id="${uid}">${rows}</div>
-    </div>`;
+  return '<div class="sources-section"><button class="sources-toggle" aria-expanded="false" aria-controls="' +
+    uid + '">Read ' + sources.length + ' retrieved passages</button><div class="sources-list" id="' +
+    uid + '">' + cards + '</div></div>';
 }
 
-function appendBotMsg(answer, confidence, contextUsed, sources) {
-  const el = document.createElement('div');
-  el.className = 'message bot-message';
-
-  const pct = confidence != null ? Math.round(confidence * 100) : 0;
-  let metaHtml = '';
-  if (pct > 0) {
-    metaHtml = `
-      <div class="msg-meta">
-        <span class="meta-label">Relevance</span>
-        <div class="conf-track">
-          <div class="conf-fill" style="width:${pct}%"></div>
-        </div>
-        <span class="conf-pct">${pct}%</span>
-        ${contextUsed ? `<span class="ctx-badge">${contextUsed} docs used</span>` : ''}
-      </div>`;
-  }
-
-  el.innerHTML = `
-    <div class="bot-avatar">ॐ</div>
-    <div class="msg-bubble">
-      ${formatAnswer(answer)}
-      ${metaHtml}
-      ${buildSourcesHtml(sources)}
-    </div>`;
-
-  // Wire up sources toggle after inserting into DOM
-  el.querySelectorAll('.sources-toggle').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const target = document.getElementById(btn.dataset.target);
-      const open   = target.classList.toggle('open');
-      btn.classList.toggle('open', open);
+function appendBotMsg(answer, score, sources, method) {
+  const element = document.createElement('div');
+  element.className = 'message bot-message';
+  const relevance = method === 'semantic' && Number.isFinite(score)
+    ? '<p class="source-edition">Retrieval similarity ' + Math.round(Math.max(0, Math.min(1, score)) * 100) + '%</p>' : '';
+  element.innerHTML = '<div class="bot-avatar" aria-hidden="true">&#2384;</div><div class="msg-bubble">' +
+    formatAnswer(answer) + relevance + buildSourcesHtml(sources) + '</div>';
+  const toggle = element.querySelector('.sources-toggle');
+  toggle?.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    element.querySelector('.sources-list').classList.toggle('open', open);
+  });
+  element.querySelectorAll('.citation-link').forEach(button => {
+    button.addEventListener('click', () => {
+      const card = [...element.querySelectorAll('.src-card')].find(item => item.dataset.citation === button.dataset.citation);
+      if (!card) return;
+      toggle.setAttribute('aria-expanded', 'true');
+      element.querySelector('.sources-list').classList.add('open');
+      card.focus();
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
   });
-
-  messagesEl.appendChild(el);
+  messagesEl.appendChild(element);
   scrollToBottom();
 }
 
-function appendErrorMsg(msg) {
-  const el = document.createElement('div');
-  el.className = 'message bot-message';
-  el.innerHTML = `
-    <div class="bot-avatar">ॐ</div>
-    <div class="msg-bubble error-bubble"><p>⚠ ${escHtml(msg)}</p></div>`;
-  messagesEl.appendChild(el);
-  scrollToBottom();
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(settings.request_timeout_ms) });
+  const data = await response.json();
+  if (!response.ok && !data.answer) throw new Error(data.error || 'The request could not be completed.');
+  return data;
 }
 
-// ── API ───────────────────────────────────────────────────────────────────
-async function sendQuestion(q) {
-  if (!q.trim() || isLoading) return;
+async function sendQuestion(question) {
+  const text = question.trim();
+  if (!text || activeRequest || text.length > settings.max_question_length) return;
+  const controller = new AbortController();
+  activeRequest = controller;
+  const timer = setTimeout(() => controller.abort(), settings.request_timeout_ms);
+  appendUserMsg(text);
   setLoading(true);
-  appendUserMsg(q);
-  appendTyping();
-
   try {
-    const res = await fetch('/api/search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: q.trim(), source_filter: activeFilter || null })
+    const data = await fetchJson('/api/search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: text, source_filter: activeFilter || null }),
+      signal: controller.signal,
     });
-    const data = await res.json();
-    removeTyping();
-    if (data.error) appendErrorMsg(data.error);
-    else appendBotMsg(data.answer, data.confidence, data.context_used, data.sources);
-  } catch {
-    removeTyping();
-    appendErrorMsg('Network error — could not reach the server.');
+    if (activeRequest === controller) appendBotMsg(data.answer, data.retrieval_score, data.sources, data.retrieval_method);
+  } catch (error) {
+    if (activeRequest === controller) {
+      appendBotMsg(controller.signal.aborted ? 'The request was cancelled or reached its time limit. You can try again.' : error.message, null, []);
+    }
   } finally {
-    setLoading(false);
+    clearTimeout(timer);
+    if (activeRequest === controller) {
+      activeRequest = null;
+      setLoading(false);
+      chatInput.focus();
+    }
   }
 }
 
-async function lookupVerse(ch, vs) {
-  try {
-    const res = await fetch(`/api/verse/${encodeURIComponent(ch)}/${encodeURIComponent(vs)}`);
-    const data = await res.json();
-    if (!data.found) { alert(`Verse ${ch}.${vs} not found.`); return; }
-
-    document.getElementById('modalRef').textContent = `Chapter ${ch} · Verse ${vs}`;
-    const body = document.getElementById('modalBody');
-    body.innerHTML = '';
-
-    const fields = [
-      { label: 'Source', val: data.source },
-      { label: 'Sanskrit', val: data.sanskrit },
-      { label: 'Translation', val: data.translation, cls: 'translation' },
-      { label: 'Commentary', val: data.explanation },
-    ];
-    fields.forEach(f => {
-      if (!f.val) return;
-      const div = document.createElement('div');
-      div.className = 'verse-field';
-      div.innerHTML = `
-        <div class="vf-label">${f.label}</div>
-        <div class="vf-val ${f.cls||''}">${escHtml(f.val)}</div>`;
-      body.appendChild(div);
-    });
-    verseModal.classList.add('open');
-  } catch { alert('Error looking up verse.'); }
-}
-
-async function loadStats() {
-  try {
-    const res = await fetch('/api/stats');
-    const d = await res.json();
-    document.getElementById('statDocs').textContent    = (d.total_documents ?? 0).toLocaleString();
-    document.getElementById('statIndexed').textContent = (d.indexed_documents ?? 0).toLocaleString();
-    document.getElementById('statStatus').textContent  = d.status ?? '—';
-    const online = (d.total_documents ?? 0) > 0;
-    statusDot.className = 'status-dot ' + (online ? 'online' : 'offline');
-    statusText.textContent = online ? `${(d.total_documents).toLocaleString()} docs` : 'Empty DB';
-    const chip = document.getElementById('docCountChip');
-    if (chip) chip.textContent = online ? `${(d.total_documents).toLocaleString()} Documents` : 'Empty DB — Initialize';
-  } catch {
-    statusDot.className = 'status-dot offline';
-    statusText.textContent = 'Offline';
-  }
-}
-
-async function initDb() {
-  initDbBtn.disabled = true;
-  initDbBtn.textContent = 'Initializing…';
-  try {
-    const res = await fetch('/api/initialize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ force_reload: false })
-    });
-    const d = await res.json();
-    if (d.error) alert('Error: ' + d.error);
-    else { await loadStats(); }
-  } catch { alert('Failed to initialize.'); }
-  finally {
-    initDbBtn.disabled = false;
-    initDbBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>Initialize DB`;
-  }
-}
-
-// ── Event listeners ───────────────────────────────────────────────────────
-
-// Send
-sendBtn.addEventListener('click', () => {
-  const q = chatInput.value.trim();
-  if (q) { sendQuestion(q); chatInput.value = ''; autoResize(); charCount.textContent = '0'; }
-});
-
-chatInput.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    const q = chatInput.value.trim();
-    if (q) { sendQuestion(q); chatInput.value = ''; autoResize(); charCount.textContent = '0'; }
-  }
-  if (e.key === 'Escape') { chatInput.value = ''; autoResize(); charCount.textContent = '0'; }
-});
-
-chatInput.addEventListener('input', () => {
+function submitQuestion() {
+  if (activeRequest) return;
+  const question = chatInput.value;
+  if (!question.trim()) return;
+  chatInput.value = '';
   autoResize();
-  charCount.textContent = chatInput.value.length;
-});
+  sendQuestion(question);
+}
 
 function autoResize() {
   chatInput.style.height = 'auto';
   chatInput.style.height = Math.min(chatInput.scrollHeight, 140) + 'px';
+  document.getElementById('charCount').textContent = chatInput.value.length + ' / ' + settings.max_question_length;
 }
 
-// Sidebar toggle
-sidebarToggle.addEventListener('click', () => sidebar.classList.toggle('collapsed'));
+async function loadStats() {
+  const dot = document.getElementById('statusDot');
+  const status = document.getElementById('statusText');
+  try {
+    const data = await fetchJson('/api/stats');
+    const ready = data.status === 'available' && data.total_documents > 0;
+    document.getElementById('statDocs').textContent = (data.total_documents || 0).toLocaleString();
+    document.getElementById('statIndexed').textContent = (data.indexed_documents || 0).toLocaleString();
+    document.getElementById('statStatus').textContent = data.status || 'unavailable';
+    dot.className = 'status-dot ' + (ready ? 'online' : 'offline');
+    status.textContent = ready ? (data.embeddings_configured ? 'Index ready' : 'Verse lookup ready') : 'Index unavailable';
+    const chip = document.getElementById('docCountChip');
+    if (chip) chip.textContent = ready ? data.total_documents.toLocaleString() + ' passage chunks' : 'Index unavailable';
+  } catch {
+    dot.className = 'status-dot offline';
+    status.textContent = 'Server unavailable';
+  }
+}
 
-// Stats
-statsToggle.addEventListener('click', () => {
-  statsDrawer.classList.toggle('open');
-  if (statsDrawer.classList.contains('open')) loadStats();
+function closeModal() {
+  verseModal.classList.remove('open');
+  verseModal.setAttribute('aria-hidden', 'true');
+  verseModal.inert = true;
+  document.getElementById('mainContent').inert = false;
+  sidebar.inert = sidebar.classList.contains('collapsed');
+  previousFocus?.focus();
+}
+
+async function lookupVerse() {
+  const status = document.getElementById('verseStatus');
+  const chapter = document.getElementById('verseChapter').value;
+  const verse = document.getElementById('verseVerse').value;
+  const scripture = document.getElementById('verseScripture').value;
+  const query = new URLSearchParams({ scripture });
+  if (scripture === 'ramayana') query.set('kanda', document.getElementById('verseKanda').value);
+  verseRequest?.abort();
+  const controller = new AbortController();
+  verseRequest = controller;
+  const timer = setTimeout(() => controller.abort(), settings.request_timeout_ms);
+  status.textContent = 'Looking up the verse...';
+  try {
+    const data = await fetchJson('/api/verse/' + encodeURIComponent(chapter) + '/' + encodeURIComponent(verse) + '?' + query, { signal: controller.signal });
+    if (verseRequest !== controller) return;
+    if (!data.found) {
+      status.textContent = data.error || 'This verse is outside the available coverage.';
+      return;
+    }
+    status.textContent = '';
+    document.getElementById('modalRef').textContent = data.reference || 'Chapter ' + chapter + ', verse ' + verse;
+    const body = document.getElementById('modalBody');
+    body.replaceChildren();
+    const fields = [
+      ['Edition', data.metadata?.edition],
+      ['Sanskrit', data.sanskrit], ['Translation', data.translation], ['Commentary', data.explanation],
+      ...(data.variants || []).map(variant => [variant.edition || variant.source, variant.translation]),
+    ];
+    for (const [label, value] of fields) {
+      if (!value) continue;
+      const field = document.createElement('div');
+      field.className = 'verse-field';
+      field.innerHTML = '<h3 class="vf-label">' + escHtml(label) + '</h3><p class="vf-val">' + escHtml(value) + '</p>';
+      body.appendChild(field);
+    }
+    previousFocus = document.activeElement;
+    verseModal.inert = false;
+    verseModal.setAttribute('aria-hidden', 'false');
+    verseModal.classList.add('open');
+    document.getElementById('mainContent').inert = true;
+    sidebar.inert = true;
+    modalClose.focus();
+  } catch (error) {
+    if (verseRequest === controller) status.textContent = controller.signal.aborted ? 'Verse lookup reached its time limit. Try again.' : error.message;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+sendBtn.addEventListener('click', submitQuestion);
+chatInput.addEventListener('input', autoResize);
+chatInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitQuestion(); }
 });
-
-// Clear
-clearChat.addEventListener('click', () => {
-  messagesEl.innerHTML = '';
-  const card = document.createElement('div');
-  card.className = 'welcome-card';
-  card.innerHTML = `
-    <div class="welcome-om">ॐ</div>
-    <h1 class="welcome-title">Hindu Sacred Texts Intelligence</h1>
-    <p class="welcome-sub">Powered by RAG · Mixtral 8x7B · FAISS Vector Search</p>
-    <div class="welcome-chips">
-      <span class="chip">Bhagavad Gita</span>
-      <span class="chip">Ramayana</span>
-      <span class="chip">Mahabharata</span>
-      <span class="chip" id="docCountChip">Loading…</span>
-    </div>
-    <p class="welcome-desc">Ask questions about characters, verses, philosophical concepts, or the teachings of these sacred epics.</p>`;
-  messagesEl.appendChild(card);
+cancelBtn.addEventListener('click', () => activeRequest?.abort());
+sidebarToggle.addEventListener('click', () => setSidebar(sidebar.classList.contains('collapsed')));
+document.getElementById('sidebarClose').addEventListener('click', () => { setSidebar(false); sidebarToggle.focus(); });
+sidebarBackdrop.addEventListener('click', () => { setSidebar(false); sidebarToggle.focus(); });
+mobile.addEventListener('change', () => setSidebar(!mobile.matches));
+document.getElementById('statsToggle').addEventListener('click', event => {
+  const drawer = document.getElementById('statsDrawer');
+  const open = drawer.classList.toggle('open');
+  drawer.inert = !open;
+  event.currentTarget.setAttribute('aria-expanded', String(open));
+  if (open) loadStats();
+});
+document.getElementById('clearChat').addEventListener('click', () => {
+  activeRequest?.abort();
+  activeRequest = null;
+  setLoading(false);
+  messagesEl.replaceChildren(welcomeTemplate.cloneNode(true));
   loadStats();
+  chatInput.focus();
 });
-
-// Filter
-document.querySelectorAll('.nav-item').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    activeFilter = btn.dataset.val;
-    const labels = { '': 'All Texts', 'bhagavad_gita_qa': 'Bhagavad Gita', 'ramayana_verses_comprehensive': 'Ramayana', 'mahabharata_characters': 'Mahabharata' };
-    breadcrumbFilter.textContent = labels[activeFilter] || 'All Texts';
+document.querySelectorAll('.nav-item').forEach(button => {
+  button.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach(item => {
+      item.classList.toggle('active', item === button);
+      item.setAttribute('aria-pressed', String(item === button));
+    });
+    activeFilter = button.dataset.val;
+    document.getElementById('breadcrumbFilter').textContent = button.textContent.trim();
+    if (mobile.matches) setSidebar(false);
   });
 });
-
-// Prompts
-document.querySelectorAll('.prompt-item').forEach(item => {
-  item.addEventListener('click', () => sendQuestion(item.dataset.q));
+document.querySelectorAll('.prompt-item').forEach(button => {
+  button.addEventListener('click', () => { if (mobile.matches) setSidebar(false); sendQuestion(button.dataset.q); });
 });
-
-// Verse
-verseLookupBtn.addEventListener('click', () => {
-  const ch = document.getElementById('verseChapter').value;
-  const vs = document.getElementById('verseVerse').value;
-  if (!ch || !vs) { alert('Enter both chapter and verse.'); return; }
-  lookupVerse(ch, vs);
+document.getElementById('verseScripture').addEventListener('change', event => {
+  document.getElementById('kandaField').hidden = event.target.value !== 'ramayana';
 });
-
-// Modal
-modalClose.addEventListener('click', () => verseModal.classList.remove('open'));
-verseModal.addEventListener('click', e => { if (e.target === verseModal) verseModal.classList.remove('open'); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') verseModal.classList.remove('open'); });
-
-// Init DB
-initDbBtn.addEventListener('click', initDb);
-
-// ── Boot ──────────────────────────────────────────────────────────────────
+document.getElementById('verseForm').addEventListener('submit', event => { event.preventDefault(); lookupVerse(); });
+modalClose.addEventListener('click', closeModal);
+verseModal.addEventListener('click', event => { if (event.target === verseModal) closeModal(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && verseModal.classList.contains('open')) closeModal();
+  else if (event.key === 'Escape' && mobile.matches) { setSidebar(false); sidebarToggle.focus(); }
+  if (event.key === 'Tab' && verseModal.classList.contains('open')) {
+    const focusable = [...verseModal.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')];
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+});
+setSidebar(!mobile.matches);
 loadStats();

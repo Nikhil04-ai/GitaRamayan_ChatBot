@@ -1,238 +1,226 @@
-import faiss
-import numpy as np
 import json
-import os
+import logging
+import math
 import sqlite3
 import threading
-import logging
-from typing import List, Dict, Any, Optional
+from pathlib import Path
+
+import faiss
+import numpy as np
+
+from config import Config
+from services.errors import IndexUnavailable
 
 logger = logging.getLogger(__name__)
-
-# Fields mirrored into SQLite columns (everything else goes in the JSON "metadata" blob).
 _COLUMNS = ["text", "source", "chapter", "verse", "sanskrit", "translation", "explanation"]
 
 
 class FaissVectorStore:
-    """Low-memory vector store.
-
-    - Vectors: 8-bit scalar-quantized FAISS index (~4x smaller than float32 flat),
-      so a 45k x 1024 index is ~47 MB in RAM instead of ~187 MB.
-    - Metadata: on-disk SQLite database (only the ~20 hit rows per query are read),
-      instead of loading a large JSON list fully into memory.
-
-    This keeps the runtime footprint small enough for a 512 MB instance.
-    """
-
-    def __init__(self, embedding_dim=1024, index_file="vector_index.faiss", db_file="metadata.db"):
+    def __init__(self, embedding_dim=None, index_file=None, db_file=None, read_only=True):
+        embedding_dim = embedding_dim or Config.EMBEDDING_DIMENSION
         self.embedding_dim = embedding_dim
-        self.index_file = index_file
-        self.db_file = db_file
-        self.is_available = True
-        self._lock = threading.Lock()
-
-        self.index = self._new_index()
-        self._conn = sqlite3.connect(self.db_file, check_same_thread=False)
-        self._init_db()
-        self._load_index()
-
-        logger.info(
-            f"FAISS vector store initialized: {self.index.ntotal} vectors, "
-            f"{self._count_rows()} metadata rows"
-        )
-
-    # ── setup ──────────────────────────────────────────────────────────────
-    def _new_index(self):
-        """8-bit scalar-quantized index with inner-product (cosine) metric."""
-        return faiss.IndexScalarQuantizer(
-            self.embedding_dim, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_INNER_PRODUCT
-        )
-
-    def _init_db(self):
-        cols = ", ".join(f"{c} TEXT" for c in _COLUMNS)
-        self._conn.execute(
-            f"CREATE TABLE IF NOT EXISTS docs (id INTEGER PRIMARY KEY, {cols}, meta TEXT)"
-        )
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_chapter_verse ON docs(chapter, verse)")
-        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_source ON docs(source)")
-        self._conn.commit()
-
-    def _load_index(self):
-        try:
-            if os.path.exists(self.index_file):
-                self.index = faiss.read_index(self.index_file)
-                logger.info(f"Loaded existing index with {self.index.ntotal} vectors")
-        except Exception as e:
-            logger.warning(f"Could not load existing index: {e}")
-            self.index = self._new_index()
-
-    def _count_rows(self) -> int:
-        with self._lock:
-            cur = self._conn.execute("SELECT COUNT(*) FROM docs")
-            return cur.fetchone()[0]
-
-    def _save_index(self):
-        try:
-            faiss.write_index(self.index, self.index_file)
+        self.read_only = read_only
+        self._lock = threading.RLock()
+        self._conn = None
+        self.index = None
+        self._directory = None
+        self._manifest_hash = None
+        self._explicit = index_file is not None
+        self.index_file = Path(index_file or Config.BASE_DIR / "vector_index.faiss")
+        self.db_file = Path(db_file or Config.BASE_DIR / "metadata.db")
+        self.status = "unavailable"
+        if not read_only:
+            self.index = faiss.IndexScalarQuantizer(
+                embedding_dim, faiss.ScalarQuantizer.QT_8bit, faiss.METRIC_INNER_PRODUCT
+            )
+            self._conn = sqlite3.connect(str(self.db_file), check_same_thread=False)
+            cols = ", ".join(f"{column} TEXT" for column in _COLUMNS)
+            self._conn.execute(f"CREATE TABLE docs (id INTEGER PRIMARY KEY, {cols}, meta TEXT)")
+            self._conn.execute("CREATE INDEX idx_chapter_verse ON docs(chapter, verse)")
+            self._conn.execute("CREATE INDEX idx_source ON docs(source)")
             self._conn.commit()
-            logger.info("Index and metadata saved successfully")
-        except Exception as e:
-            logger.error(f"Error saving index: {e}")
+            self.status = "available"
 
-    # ── writes ─────────────────────────────────────────────────────────────
-    def add_documents(self, documents: List[Dict[str, Any]]):
-        """Add documents (each must carry an 'embedding') to the store."""
+    def _refresh(self):
+        if not self.read_only:
+            return
+        from services.index_manager import active_release, checksum, validate_release
+
         try:
-            embeddings = []
-            rows = []
-            next_id = self.index.ntotal
-
-            for doc in documents:
-                if "embedding" not in doc:
-                    logger.warning("Document missing embedding, skipping")
-                    continue
-
-                embedding = np.array(doc["embedding"], dtype=np.float32)
-                norm = np.linalg.norm(embedding)
-                if norm > 0:
-                    embedding = embedding / norm
-                embeddings.append(embedding)
-
-                row = [next_id + len(rows)]
-                row += [str(doc.get(c, "") or "") for c in _COLUMNS]
-                row.append(json.dumps(doc.get("metadata", {}), ensure_ascii=False))
-                rows.append(tuple(row))
-
-            if not embeddings:
+            if self._explicit:
+                directory, pointer = self.index_file.parent, {}
+            else:
+                directory, pointer = active_release()
+            if directory is None:
+                raise ValueError("No active index")
+            pointer_hash = pointer.get("manifest_sha256")
+            if directory == self._directory and pointer_hash == self._manifest_hash:
                 return
+            manifest = validate_release(directory)
+            if pointer_hash and checksum(directory / "manifest.json") != pointer_hash:
+                raise ValueError("Manifest checksum mismatch")
+            index = faiss.read_index(str(directory / "vector_index.faiss"))
+            connection = sqlite3.connect((directory / "metadata.db").resolve().as_uri() + "?mode=ro",
+                                         uri=True, check_same_thread=False)
+            self.close()
+            self._conn = connection
+            self.index = index
+            self._directory = directory
+            self._manifest_hash = pointer_hash
+            self.manifest = manifest
+            self.status = "available"
+        except (OSError, ValueError, KeyError, sqlite3.Error, RuntimeError) as error:
+            if self._directory is not None:
+                logger.warning("Index release refresh failed (%s)", error)
+            self.status = "unavailable"
 
-            arr = np.array(embeddings, dtype=np.float32)
+    def close(self):
+        with self._lock:
+            if self._conn is not None:
+                self._conn.close()
+                self._conn = None
+            self._directory = None
+            self.status = "unavailable"
 
-            # Scalar quantizer must be trained before the first add.
+    def train(self, vectors):
+        if self.read_only:
+            raise RuntimeError("Serving indexes are read-only")
+        array = np.asarray([np.asarray(vector, dtype=np.float64) / math.hypot(*vector) for vector in vectors], dtype=np.float32)
+        self.index.train(array)
+
+    def add_documents(self, documents):
+        if self.read_only:
+            raise RuntimeError("Serving indexes are read-only")
+        from services.api_client import APIClient
+
+        vectors = APIClient.validate_embeddings([doc["embedding"] for doc in documents], len(documents), self.embedding_dim)
+        if not vectors:
+            return
+        array = np.asarray([np.asarray(vector, dtype=np.float64) / math.hypot(*vector) for vector in vectors], dtype=np.float32)
+        with self._lock:
+            first_id = self.index.ntotal
             if not self.index.is_trained:
-                logger.info(f"Training scalar quantizer on {len(arr)} vectors...")
-                self.index.train(arr)
+                self.index.train(array)
+            self.index.add(array)
+            rows = []
+            for offset, doc in enumerate(documents):
+                rows.append((first_id + offset, *[str(doc.get(key, "") or "") for key in _COLUMNS],
+                             json.dumps(doc.get("metadata", {}), ensure_ascii=False)))
+            self._conn.executemany("INSERT INTO docs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            self._conn.commit()
 
-            self.index.add(arr)
-
-            placeholders = ", ".join(["?"] * (len(_COLUMNS) + 2))  # id + columns + meta
-            with self._lock:
-                self._conn.executemany(f"INSERT INTO docs VALUES ({placeholders})", rows)
-                self._conn.commit()
-
-            self._save_index()
-            logger.info(f"Added {len(embeddings)} documents to vector store")
-
-        except Exception as e:
-            logger.error(f"Error adding documents: {e}")
-            raise
+    def save(self):
+        if self.read_only:
+            raise RuntimeError("Serving indexes are read-only")
+        with self._lock:
+            self._conn.commit()
+            faiss.write_index(self.index, str(self.index_file))
 
     def clear_collection(self):
-        try:
-            self.index = self._new_index()
-            with self._lock:
-                self._conn.execute("DELETE FROM docs")
-                self._conn.commit()
-            self._save_index()
-            logger.info("Collection cleared successfully")
-        except Exception as e:
-            logger.error(f"Error clearing collection: {e}")
-            raise
+        raise RuntimeError("Use a replacement build to clear an index")
 
-    # ── reads ──────────────────────────────────────────────────────────────
-    def _row_to_dict(self, row) -> Dict[str, Any]:
-        d = {c: row[i + 1] for i, c in enumerate(_COLUMNS)}
-        try:
-            d["metadata"] = json.loads(row[len(_COLUMNS) + 1]) if row[len(_COLUMNS) + 1] else {}
-        except Exception:
-            d["metadata"] = {}
-        return d
+    @staticmethod
+    def _row_to_dict(row):
+        return {**{column: row[i + 1] for i, column in enumerate(_COLUMNS)},
+                "metadata": json.loads(row[len(_COLUMNS) + 1] or "{}")}
 
-    def _get_rows(self, ids: List[int]) -> Dict[int, Any]:
-        if not ids:
-            return {}
-        placeholders = ", ".join(["?"] * len(ids))
+    def search(self, query_embedding, limit=10, source_filter=None):
         with self._lock:
-            cur = self._conn.execute(
-                f"SELECT * FROM docs WHERE id IN ({placeholders})", ids
-            )
-            return {r[0]: r for r in cur.fetchall()}
-
-    def search(self, query_embedding: List[float], limit: int = 10, source_filter=None) -> List[Dict[str, Any]]:
-        try:
-            if self.index.ntotal == 0:
-                logger.warning("No documents in vector store")
-                return []
-
-            query_vec = np.array(query_embedding, dtype=np.float32).reshape(1, -1)
-            norm = np.linalg.norm(query_vec)
-            if norm > 0:
-                query_vec = query_vec / norm
-
-            # Over-fetch to allow for source filtering
+            self._refresh()
+            if self.status != "available":
+                raise IndexUnavailable()
+            vector = np.asarray(query_embedding, dtype=np.float64).reshape(1, -1)
+            if vector.shape[1] != self.embedding_dim or not np.isfinite(vector).all() or np.linalg.norm(vector) == 0:
+                raise ValueError("Invalid query vector")
+            vector = np.asarray(vector / math.hypot(*query_embedding), dtype=np.float32)
             k = min(max(limit * 3, limit), self.index.ntotal)
-            scores, indices = self.index.search(query_vec, k)
-
-            ordered_ids = [int(idx) for idx in indices[0] if idx >= 0]
-            rows = self._get_rows(ordered_ids)
-
-            results = []
-            for score, idx in zip(scores[0], indices[0]):
-                idx = int(idx)
-                if idx < 0 or idx not in rows:
-                    continue
-
-                result = self._row_to_dict(rows[idx])
-
-                if source_filter:
-                    doc_source = result.get("source", "")
-                    if isinstance(source_filter, list):
-                        if doc_source not in source_filter:
+            eligible = None
+            allowed = [source_filter] if isinstance(source_filter, str) else source_filter
+            if allowed:
+                sql_sources = set(allowed)
+                if "bhagavad_gita_qa" in sql_sources:
+                    sql_sources.add("processed_gita")
+                placeholders = ",".join("?" for _ in sql_sources)
+                eligible = {row[0] for row in self._conn.execute(
+                    f"SELECT id FROM docs WHERE source IN ({placeholders})", sorted(sql_sources)
+                )}
+                if not eligible:
+                    return []
+            while True:
+                scores, ids = self.index.search(vector, k)
+                candidates = [(float(score), int(value)) for score, value in zip(scores[0], ids[0])
+                              if value >= 0 and (eligible is None or int(value) in eligible)]
+                results = []
+                for start in range(0, len(candidates), 100):
+                    batch = candidates[start:start + 100]
+                    placeholders = ",".join("?" for _ in batch)
+                    rows = {row[0]: row for row in self._conn.execute(
+                        f"SELECT * FROM docs WHERE id IN ({placeholders})", [value for _, value in batch]
+                    )}
+                    for score, index_id in batch:
+                        row = rows.get(index_id)
+                        if row is None:
                             continue
-                    elif doc_source != source_filter:
+                        doc = self._row_to_dict(row)
+                        source_keys = doc["metadata"].get("source_keys", [doc["source"]])
+                        if allowed and not set(allowed).intersection(source_keys):
+                            continue
+                        results.append({**doc, "score": score})
+                        if len(results) >= limit:
+                            return results
+                if not source_filter or k >= self.index.ntotal:
+                    return results
+                k = min(k * 2, self.index.ntotal)
+
+    def get_by_verse_id(self, chapter, verse, **filters):
+        from services.sources import SOURCE_CATALOG, KANDAS, passage_metadata, verse_reference
+        with self._lock:
+            self._refresh()
+            if self.status != "available":
+                raise IndexUnavailable()
+            scripture = filters.get("scripture", "gita")
+            kanda = filters.get("kanda", "")
+            matches = {}
+            for row in self._conn.execute("SELECT * FROM docs WHERE chapter=? OR chapter LIKE '%,%' ORDER BY id", (str(chapter),)):
+                doc = self._row_to_dict(row)
+                meta = doc["metadata"]
+                if str(chapter) not in meta.get("chapter_members", [doc["chapter"]]):
+                    continue
+                info = SOURCE_CATALOG.get(doc["source"], {})
+                if meta.get("scripture", info.get("scripture")) != scripture:
+                    continue
+                if not meta.get("passage_id") and info:
+                    book = meta.get("book_name", meta.get("kanda", ""))
+                    try:
+                        meta.update(passage_metadata(doc["source"], doc["chapter"], doc["verse"], book))
+                    except ValueError:
                         continue
+                if kanda and meta.get("kanda") != kanda:
+                    continue
+                members = meta.get("verse_members") or verse_reference(doc["verse"])[1]
+                if str(verse) not in members:
+                    continue
+                key = (meta.get("passage_id"), meta.get("edition"), doc["translation"])
+                matches.setdefault(key, doc)
+            values = list(matches.values())
+            kandas = sorted({doc["metadata"].get("kanda", "") for doc in values})
+            if scripture == "ramayana" and len(kandas) > 1 and not kanda:
+                return {"status": "ambiguous", "kandas": [{"id": key, "label": KANDAS[key]} for key in kandas]}
+            if not values:
+                return None
+            values.sort(key=lambda doc: (not bool(doc["explanation"]), doc["metadata"].get("edition", "")))
+            primary = values[0]
+            return {**primary, "reference": primary["metadata"].get("reference", ""),
+                    "variants": [{"source": doc["source"], "reference": doc["metadata"].get("reference", ""),
+                                  "translation": doc["translation"], "edition": doc["metadata"].get("edition", "")}
+                                 for doc in values[1:]]}
 
-                result["score"] = float(score)
-                results.append(result)
-                if len(results) >= limit:
-                    break
-
-            logger.info(f"Found {len(results)} similar documents")
-            return results
-
-        except Exception as e:
-            logger.error(f"Error searching vector store: {e}")
-            return []
-
-    def get_by_verse_id(self, chapter: str, verse: str) -> Optional[Dict[str, Any]]:
-        """Deterministic verse lookup by chapter/verse (or nested verse_id)."""
-        verse_id = f"{chapter}.{verse}"
-        try:
-            with self._lock:
-                cur = self._conn.execute(
-                    "SELECT * FROM docs WHERE chapter = ? AND verse = ? LIMIT 1",
-                    (str(chapter), str(verse)),
-                )
-                row = cur.fetchone()
-            if row:
-                return self._row_to_dict(row)
-
-            # Fallback: scan for a nested metadata verse_id match
-            with self._lock:
-                cur = self._conn.execute("SELECT * FROM docs WHERE meta LIKE ?", (f'%"{verse_id}"%',))
-                for row in cur.fetchall():
-                    d = self._row_to_dict(row)
-                    if d.get("metadata", {}).get("verse_id") == verse_id:
-                        return d
-            return None
-        except Exception as e:
-            logger.error(f"Error in get_by_verse_id: {e}")
-            return None
-
-    def get_collection_info(self) -> Dict[str, Any]:
-        return {
-            "vectors_count": self.index.ntotal,
-            "indexed_vectors_count": self.index.ntotal,
-            "points_count": self._count_rows(),
-            "status": "available",
-        }
+    def get_collection_info(self):
+        with self._lock:
+            self._refresh()
+            if self.status != "available":
+                return {"points_count": 0, "indexed_vectors_count": 0, "status": self.status, "source_counts": {}}
+            counts = dict(self._conn.execute("SELECT source, COUNT(*) FROM docs GROUP BY source"))
+            return {"points_count": sum(counts.values()), "indexed_vectors_count": self.index.ntotal,
+                    "status": self.status, "source_counts": counts,
+                    "build_id": getattr(self, "manifest", {}).get("build_id")}

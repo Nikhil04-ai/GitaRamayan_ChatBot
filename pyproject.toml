@@ -1,19 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
-name = "repl-nix-workspace"
-version = "0.1.0"
-description = "Add your description here"
+name = "gita-ramayan-chatbot"
+version = "0.2.0"
+description = "Scripture retrieval and cited answers using Flask, FAISS, and SQLite"
 requires-python = ">=3.11"
-dependencies = [
-    "email-validator>=2.3.0",
-    "faiss-cpu>=1.12.0",
-    "flask>=3.1.3",
-    "flask-sqlalchemy>=3.1.1",
-    "gunicorn>=23.0.0",
-    "mistralai>=1.9.10",
-    "pandas>=2.3.2",
-    "psycopg2-binary>=2.9.10",
-    "python-dotenv>=1.2.2",
-    "qdrant-client>=1.15.1",
-    "requests>=2.33.1",
-    "werkzeug>=3.1.8",
-]
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+legacy-qdrant = ["qdrant-client>=1.15.1"]
+
+[tool.setuptools]
+py-modules = ["app", "config", "main", "backend_chatbot", "data_loader", "download_index", "upload_index", "evaluate", "setup_local"]
+
+[tool.setuptools.packages.find]
+include = ["services*", "routes*", "utils*"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--basetemp=.pytest_cache/tmp"
