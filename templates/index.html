@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
 </head>
 <body>
-  <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="Close source panel" hidden></button>
+  <button class="sidebar-backdrop" id="sidebarBackdrop" aria-label="Close source panel" tabindex="-1" hidden></button>
   <aside class="sidebar" id="sidebar" aria-label="Sources and verse lookup">
     <div class="sidebar-brand">
       <div class="brand-mark" aria-hidden="true"><span class="brand-om">ॐ</span></div>
@@ -103,7 +103,7 @@
   <div class="modal-backdrop" id="verseModal" aria-hidden="true" inert>
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalRef">
       <div class="modal-head"><h2 class="modal-title" id="modalRef">Verse</h2><button class="modal-close" id="modalClose" aria-label="Close verse">×</button></div>
-      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-body" id="modalBody" role="region" aria-label="Verse text" tabindex="0"></div>
     </section>
   </div>
   <script id="sourceSettings" type="application/json">{{ source_settings|tojson }}</script>
