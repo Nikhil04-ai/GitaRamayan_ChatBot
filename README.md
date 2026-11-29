@@ -10,7 +10,7 @@ The processor merges matching Gita translations with their questions and comment
 
 **Windows quick start**
 
-Install Python 3.11 or newer. Run these commands from the repository folder in PowerShell.
+Install Python 3.11 or newer. Run these commands from the repository folder in PowerShell. Use `py -0p` to list the versions the launcher can use, and replace `-3.11` with your installed version if needed. For a portable installation, run its `python.exe` with `-m venv .venv`.
 
 ```powershell
 py -3.11 -m venv .venv
@@ -26,7 +26,7 @@ Open `.env` and set `EMBEDDING_PROVIDER=local` for CPU embeddings. Configure at 
 .\.venv\Scripts\python.exe main.py
 ```
 
-Open http://127.0.0.1:5000. Local mode downloads a pinned public multilingual-e5-small model and tokenizer into the ignored models directory. The 118 MB quantized ONNX model runs on CPU in batches of eight. Local embedding generation uses the laptop's resources. Completed build batches are cached under indexes so an interrupted build can reuse them. A missing model, failed batch, or invalid source stops activation. A valid previous build stays available.
+Open http://127.0.0.1:5000. Local mode downloads a pinned public multilingual-e5-small model and tokenizer into the ignored models directory. The 118 MB quantized ONNX model runs on CPU in batches of eight. The first build of 44,018 chunks took about 53 minutes on the Windows test machine. Completed build batches are cached under indexes so an interrupted build can reuse them. A missing model, failed batch, or invalid source stops activation. A valid previous build stays available.
 
 On macOS or Linux, create the environment with `python3 -m venv .venv`, activate it, then run the same Python commands. The `pyproject.toml` dependencies come from `requirements.txt`. Development and deployment run from the repository root.
 
@@ -76,13 +76,13 @@ Import verifies dimensions, IDs, and metadata integrity. The model argument reco
 
 **Publishing and deployment**
 
-`upload_index.py` publishes all three artifacts in one Hugging Face dataset commit. It prints the immutable revision for deployment.
+`upload_index.py` publishes all three artifacts in one Hugging Face dataset commit. Sign in with `hf auth login` or provide a write-enabled `HF_TOKEN` locally. The upload command prints the immutable revision for deployment.
 
 ```powershell
-.\.venv\Scripts\python.exe upload_index.py your-account/your-index
+.\.venv\Scripts\python.exe upload_index.py your-account/your-index --private
 ```
 
-Set `HF_REPO_ID` and `HF_INDEX_REVISION` on Render and configure the answer provider keys. Set EMBEDDING_PROVIDER to the provider recorded in the published index. Set `HF_TOKEN` for a private dataset. The included `render.yaml` downloads the local model during its build, downloads the pinned index release at startup, validates it, and runs one Gunicorn worker with four threads. Its health check uses `/api/ready`. Enable trusted proxy handling only for the intended reverse proxy topology.
+Set `HF_REPO_ID` and `HF_INDEX_REVISION` on the Render service and configure the answer provider keys. Set `EMBEDDING_PROVIDER` to the provider recorded in the published index. For a private dataset, set the service's `HF_TOKEN` to a read token scoped to that dataset. The included `render.yaml` downloads the local model during its build, downloads the pinned index release at startup, validates it, and runs one Gunicorn worker with four threads. Its health check uses `/api/ready`. Enable trusted proxy handling only for the intended reverse proxy topology.
 
 A warm start verifies the selected release. A different revision downloads into a staging directory before activation. Required RAM, response latency, and traffic capacity need measurements on the chosen instance. Additional workers have independent rate-limit counters.
 
