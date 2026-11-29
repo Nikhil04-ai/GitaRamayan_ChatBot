@@ -8,6 +8,8 @@ const cancelBtn = document.getElementById('cancelRequest');
 const sidebar = document.getElementById('sidebar');
 const sidebarToggle = document.getElementById('sidebarToggle');
 const sidebarBackdrop = document.getElementById('sidebarBackdrop');
+const sidebarClose = document.getElementById('sidebarClose');
+const mainContent = document.getElementById('mainContent');
 const verseModal = document.getElementById('verseModal');
 const modalClose = document.getElementById('modalClose');
 const liveStatus = document.getElementById('liveStatus');
@@ -45,10 +47,21 @@ function setLoading(value) {
 }
 
 function setSidebar(open) {
+  const mobilePanelOpen = open && mobile.matches;
+  const modalOpen = verseModal.classList.contains('open');
+  const restoreFocus = !open && sidebar.contains(document.activeElement);
   sidebar.classList.toggle('collapsed', !open);
-  sidebar.inert = !open;
+  sidebar.inert = !open || modalOpen;
   sidebarToggle.setAttribute('aria-expanded', String(open));
-  sidebarBackdrop.hidden = !open || !mobile.matches;
+  sidebarBackdrop.hidden = !mobilePanelOpen;
+  sidebarBackdrop.inert = modalOpen;
+  mainContent.inert = mobilePanelOpen || modalOpen;
+  if (restoreFocus) sidebarToggle.focus();
+}
+
+function closeSidebar() {
+  setSidebar(false);
+  sidebarToggle.focus();
 }
 
 function appendUserMsg(text) {
@@ -180,11 +193,13 @@ async function loadStats() {
 
 function closeModal() {
   verseModal.classList.remove('open');
-  verseModal.setAttribute('aria-hidden', 'true');
   verseModal.inert = true;
-  document.getElementById('mainContent').inert = false;
-  sidebar.inert = sidebar.classList.contains('collapsed');
-  previousFocus?.focus();
+  verseModal.setAttribute('aria-hidden', 'true');
+  setSidebar(!sidebar.classList.contains('collapsed'));
+  if (previousFocus && !previousFocus.closest('[inert]')) previousFocus.focus();
+  else if (mainContent.inert) sidebarClose.focus();
+  else sidebarToggle.focus();
+  previousFocus = null;
 }
 
 async function lookupVerse() {
@@ -226,8 +241,8 @@ async function lookupVerse() {
     verseModal.inert = false;
     verseModal.setAttribute('aria-hidden', 'false');
     verseModal.classList.add('open');
-    document.getElementById('mainContent').inert = true;
-    sidebar.inert = true;
+    setSidebar(!sidebar.classList.contains('collapsed'));
+    body.scrollTop = 0;
     modalClose.focus();
   } catch (error) {
     if (verseRequest === controller) status.textContent = controller.signal.aborted ? 'Verse lookup reached its time limit. Try again.' : error.message;
@@ -242,9 +257,13 @@ chatInput.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitQuestion(); }
 });
 cancelBtn.addEventListener('click', () => activeRequest?.abort());
-sidebarToggle.addEventListener('click', () => setSidebar(sidebar.classList.contains('collapsed')));
-document.getElementById('sidebarClose').addEventListener('click', () => { setSidebar(false); sidebarToggle.focus(); });
-sidebarBackdrop.addEventListener('click', () => { setSidebar(false); sidebarToggle.focus(); });
+sidebarToggle.addEventListener('click', () => {
+  const open = sidebar.classList.contains('collapsed');
+  setSidebar(open);
+  if (open && mobile.matches) sidebarClose.focus();
+});
+sidebarClose.addEventListener('click', closeSidebar);
+sidebarBackdrop.addEventListener('click', closeSidebar);
 mobile.addEventListener('change', () => setSidebar(!mobile.matches));
 document.getElementById('statsToggle').addEventListener('click', event => {
   const drawer = document.getElementById('statsDrawer');
@@ -269,11 +288,17 @@ document.querySelectorAll('.nav-item').forEach(button => {
     });
     activeFilter = button.dataset.val;
     document.getElementById('breadcrumbFilter').textContent = button.textContent.trim();
-    if (mobile.matches) setSidebar(false);
+    if (mobile.matches) closeSidebar();
   });
 });
 document.querySelectorAll('.prompt-item').forEach(button => {
-  button.addEventListener('click', () => { if (mobile.matches) setSidebar(false); sendQuestion(button.dataset.q); });
+  button.addEventListener('click', () => {
+    if (mobile.matches) {
+      setSidebar(false);
+      chatInput.focus();
+    }
+    sendQuestion(button.dataset.q);
+  });
 });
 document.getElementById('verseScripture').addEventListener('change', event => {
   document.getElementById('kandaField').hidden = event.target.value !== 'ramayana';
@@ -282,10 +307,15 @@ document.getElementById('verseForm').addEventListener('submit', event => { event
 modalClose.addEventListener('click', closeModal);
 verseModal.addEventListener('click', event => { if (event.target === verseModal) closeModal(); });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && verseModal.classList.contains('open')) closeModal();
-  else if (event.key === 'Escape' && mobile.matches) { setSidebar(false); sidebarToggle.focus(); }
-  if (event.key === 'Tab' && verseModal.classList.contains('open')) {
-    const focusable = [...verseModal.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')];
+  const modalOpen = verseModal.classList.contains('open');
+  const mobilePanelOpen = mobile.matches && !sidebar.classList.contains('collapsed');
+  if (event.key === 'Escape') {
+    if (modalOpen) closeModal();
+    else if (mobilePanelOpen) closeSidebar();
+  } else if (event.key === 'Tab' && (modalOpen || mobilePanelOpen)) {
+    const panel = modalOpen ? verseModal : sidebar;
+    const focusable = [...panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]')]
+      .filter(element => !element.disabled && element.getClientRects().length);
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
