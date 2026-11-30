@@ -1,0 +1,23 @@
+# Only send application code, web assets, and corpus files to the builder.
+**
+!requirements.txt
+!app.py
+!main.py
+!config.py
+!backend_chatbot.py
+!data_loader.py
+!download_index.py
+!setup_local.py
+!services/
+!services/*.py
+!routes/
+!routes/*.py
+!utils/
+!utils/*.py
+!static/
+!static/**
+!templates/
+!templates/**
+!attached_assets/
+!attached_assets/*.csv
+!attached_assets/*.json
