@@ -940,7 +940,6 @@ body { height: 100dvh; }
 .inline-status:empty { display: none; }
 #liveStatus { margin-bottom: 8px; }
 .source-edition { color: var(--text-2); font-size: 12px; }
-.citation-link { color: var(--accent); background: transparent; border: 0; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .src-snip { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-bubble { min-width: 0; overflow-wrap: anywhere; }
 .user-avatar { font-size: 10px; }

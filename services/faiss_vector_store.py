@@ -124,6 +124,32 @@ class FaissVectorStore:
         return {**{column: row[i + 1] for i, column in enumerate(_COLUMNS)},
                 "metadata": json.loads(row[len(_COLUMNS) + 1] or "{}")}
 
+    def get_character_profiles(self, passage_ids, source_filter=None):
+        sources = ("ramayana_characters", "mahabharata_characters")
+        if source_filter:
+            allowed = (source_filter,) if isinstance(source_filter, str) else source_filter
+            sources = tuple(source for source in sources if source in allowed)
+        if not sources or not passage_ids:
+            return []
+        with self._lock:
+            self._refresh()
+            if self.status != "available":
+                raise IndexUnavailable()
+            source_params = ",".join("?" for _ in sources)
+            passage_params = ",".join("?" for _ in passage_ids)
+            rows = self._conn.execute(
+                f"SELECT * FROM docs WHERE source IN ({source_params}) "
+                f"AND json_extract(meta, '$.passage_id') IN ({passage_params}) ORDER BY id",
+                (*sources, *passage_ids),
+            )
+            profiles = {}
+            for row in rows:
+                doc = self._row_to_dict(row)
+                meta = doc["metadata"]
+                text = "\n\n".join(filter(None, (meta["reference"], doc["translation"], doc["explanation"])))
+                profiles.setdefault(meta["passage_id"], {**doc, "text": text, "score": 1.0})
+            return [profiles[passage_id] for passage_id in passage_ids if passage_id in profiles]
+
     def search(self, query_embedding, limit=10, source_filter=None):
         with self._lock:
             self._refresh()
@@ -187,6 +213,9 @@ class FaissVectorStore:
                 if str(chapter) not in meta.get("chapter_members", [doc["chapter"]]):
                     continue
                 info = SOURCE_CATALOG.get(doc["source"], {})
+                allowed = filters.get("source_filter")
+                if allowed and not set(allowed).intersection(meta.get("source_keys", [doc["source"]])):
+                    continue
                 if meta.get("scripture", info.get("scripture")) != scripture:
                     continue
                 if not meta.get("passage_id") and info:

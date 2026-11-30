@@ -69,6 +69,9 @@ def api_search():
     if not isinstance(data, dict) or not isinstance(data.get("question"), str):
         return jsonify(status="invalid_request", error="Provide a JSON object with a text question."), 400
     question = data["question"].strip()
+    previous = data.get("previous_question")
+    if previous is not None and (not isinstance(previous, str) or len(previous) > current_app.config["MAX_QUESTION_LENGTH"]):
+        return jsonify(status="invalid_request", error="Invalid previous question."), 400
     if not question or len(question) > current_app.config["MAX_QUESTION_LENGTH"]:
         return jsonify(status="invalid_request", error="Enter a question within the allowed length."), 400
     source = data.get("source_filter")
@@ -80,8 +83,11 @@ def api_search():
         return jsonify(status="rate_limited", error="Too many questions. Please try again shortly."), 429, {"Retry-After": "60"}
     deadline = time.monotonic() + current_app.config["REQUEST_TIMEOUT_SECONDS"]
     try:
-        result = get_service().search_and_answer(question, SOURCE_MAP.get(source), deadline=deadline)
+        context = {"previous_question": previous} if previous else {}
+        result = get_service().search_and_answer(question, SOURCE_MAP.get(source), deadline=deadline, **context)
         status_code = 503 if result["status"].endswith("unavailable") else 200
+        if result["status"] == "invalid_request":
+            status_code = 400
         if result["status"] == "ambiguous":
             status_code = 409
         if result["status"] == "citation_invalid":

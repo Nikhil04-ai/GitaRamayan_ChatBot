@@ -37,20 +37,25 @@ class BackendChatbot:
             print(result.get("error", "Choose a kanda." if result.get("status") == "ambiguous" else "This verse is outside the available coverage."))
         return result
 
-    def answer_question(self, question, source_filter=None, json_output=False):
-        result = self.rag_service.search_and_answer(question, SOURCE_MAP.get(source_filter, source_filter))
+    def answer_question(self, question, source_filter=None, json_output=False, previous_question=None):
+        context = {"previous_question": previous_question} if previous_question else {}
+        result = self.rag_service.search_and_answer(question, SOURCE_MAP.get(source_filter, source_filter), **context)
         if json_output:
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return result
-        print(result["answer"])
-        for source in result["sources"]:
-            print(f"[{source['citation_id']}] {source['reference']}")
-            print(source.get("text", ""))
-        if result.get("retrieval_method") == "semantic":
-            print(f"Retrieval similarity {result['retrieval_score']:.1%}")
+        for part in result.get("sections", [result]):
+            if "question" in part:
+                print(f"\n{part['number']}. {part['question']}")
+            print(part["display_answer"])
+            for source in part["sources"]:
+                if part["status"] == "ok" and not source["cited"]:
+                    continue
+                print(source["reference"])
+                print(source.get("text", ""))
         return result
 
     def interactive_mode(self, source_filter=None):
+        previous = None
         print("Ask a scripture question. Commands are stats, verse <chapter> <verse>, reload, and quit.")
         while True:
             try:
@@ -66,13 +71,15 @@ class BackendChatbot:
             elif question == "reload":
                 self.initialize_database(force_reload=True)
             elif question.startswith("verse "):
+                previous = None
                 parts = question.split()
                 if len(parts) == 3 and all(part.isdecimal() for part in parts[1:]):
                     self.search_by_verse(parts[1], parts[2])
                 else:
                     print("Use verse <chapter> <verse>. The interactive command looks up the Gita.")
             else:
-                self.answer_question(question.removeprefix("ask "), source_filter)
+                result = self.answer_question(question.removeprefix("ask "), source_filter, previous_question=previous)
+                previous = result.get("context_question")
 
 
 def main():
@@ -106,7 +113,7 @@ def main():
             return 0 if result.get("found") else 1
         elif args.question:
             result = chatbot.answer_question(args.question, args.source, args.json_output)
-            return 0 if result["status"] in ("ok", "out_of_scope", "no_results") else 1
+            return 0 if result["status"] in ("ok", "partial", "passage_preview", "out_of_scope", "no_results") else 1
         elif args.interactive or not args.init:
             chatbot.interactive_mode(args.source)
     finally:

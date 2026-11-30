@@ -11,15 +11,24 @@ _TERMS = {
     "krishna", "krsna", "rama", "ram", "sita", "hanuman", "arjuna", "dharma", "karma",
     "yoga", "meditation", "gita", "bhagavad", "ramayana", "ramayan", "mahabharata",
     "moksha", "atman", "brahman", "devotion", "righteousness", "duty", "rebirth",
-    "shloka", "sloka", "sanskrit", "pandavas", "kauravas",
+    "shloka", "sloka", "sanskrit", "pandava", "pandavas", "kaurava", "kauravas",
     "\u0930\u093e\u092e", "\u0930\u093e\u092e\u093e\u092f\u0923", "\u0917\u0940\u0924\u093e",
     "\u0915\u0943\u0937\u094d\u0923", "\u0905\u0930\u094d\u091c\u0941\u0928", "\u0939\u0928\u0941\u092e\u093e\u0928",
     "\u0938\u0940\u0924\u093e", "\u0927\u0930\u094d\u092e", "\u0915\u0930\u094d\u092e", "\u092e\u0939\u093e\u092d\u093e\u0930\u0924",
     "\u092e\u094b\u0915\u094d\u0937", "\u0906\u0924\u094d\u092e\u093e", "\u092d\u0915\u094d\u0924\u093f",
 }
 _GENERIC_NAMES = {"god", "gods", "king", "queen", "sage", "wife", "husband", "son", "father", "mother"}
-# Bala Kanda 1.56,57a addresses Rama as Raghava.
-_ADDITIONAL_ALIASES = {"raghava": "rama"}
+_ADDITIONAL_ALIASES = {
+    "raghava": "rama",  # Bala Kanda 1.56,57a
+    "arjun": "arjuna", "pandav": "pandava", "pandavs": "pandavas",
+    "pandavon": "pandava", "pandavo": "pandava",
+    "dasaratha": "dasharatha",
+    "kaurav": "kaurava", "kauravs": "kauravas", "karava": "kaurava", "karuv": "kaurava",
+    "karav": "kaurava", "bhisam": "bhishma", "bhism": "bhishma", "bheeshma": "bhishma",
+    "mahabahat": "mahabharata", "mahabharat": "mahabharata",
+}
+_CONCEPTS = {"karm", "karmon", "kartavya", "atma", "ahimsa", "adharma", "prakriti",
+             "bhagwan", "bhagavan", "ramcharitmanas", "shabari", "shambuka", "ahilya"}
 
 
 @lru_cache(maxsize=1)
@@ -39,7 +48,7 @@ def character_aliases():
 
 @lru_cache(maxsize=1)
 def corpus_names():
-    terms = set(_TERMS) | set(character_aliases())
+    terms = _TERMS | _CONCEPTS | set(character_aliases())
     return {normalize_name(term) for term in terms if isinstance(term, str)
             and len(term.strip()) >= 3 and normalize_name(term) not in _GENERIC_NAMES}
 

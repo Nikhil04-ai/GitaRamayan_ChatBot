@@ -3,10 +3,27 @@ from typing import List
 
 
 def normalize_citations(answer):
+    answer = re.sub(r"[\[\u3010\uff3b][\s\u200b\ufeff]*[\]\u3011\uff3d]", "", answer)
+    def expand_range(match):
+        first, last = int(match[1]), int(match[2])
+        if not 0 < first <= last < first + 100:
+            return "[S0]"  # Rejected by the existing grounding check.
+        return " ".join(f"[S{n}]" for n in range(first, last + 1))
+
+    answer = re.sub(r"[\[\u3010\uff3b]\s*S(\d{1,6})\s*[-\u2010-\u2014]\s*S(\d{1,6})\s*[\]\u3011\uff3d]", expand_range, answer)
     pattern = r"[\[\u3010\uff3b]\s*(S[0-9]+(?:\s*[,;]\s*S[0-9]+)*)\s*[\]\u3011\uff3d]"
     return re.sub(pattern, lambda match: " ".join(
         f"[{citation}]" for citation in re.findall(r"S[0-9]+", match[1])
     ), answer)
+
+
+def display_answer(answer, sources):
+    references = {row["citation_id"]: row["reference"] for row in sources}
+    text = re.sub(r"\[S\d+\]", "", normalize_citations(answer))
+    text = re.sub(r"\(\s*(?:see\s*)?\)", "", text, flags=re.I)
+    text = re.sub(r"\bS\d+\b", lambda match: references.get(match[0], "the passage"), text)
+    text = re.sub(r"[^\S\n]+([.,!?;:\u0964])", r"\1", text)
+    return re.sub(r"[^\S\n]{2,}", " ", text).strip()
 
 
 class TextChunker:

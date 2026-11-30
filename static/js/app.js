@@ -16,6 +16,7 @@ const liveStatus = document.getElementById('liveStatus');
 const mobile = window.matchMedia('(max-width: 768px)');
 const welcomeTemplate = document.querySelector('.welcome-card').cloneNode(true);
 let activeFilter = '';
+let previousQuestion = null;
 let activeRequest = null;
 let verseRequest = null;
 let previousFocus = null;
@@ -30,8 +31,6 @@ function formatAnswer(text) {
   text = escHtml(text ?? '');
   text = text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/\*(.*?)\*/g, '<em>$1</em>');
-  text = text.replace(/\[(S[1-9]\d*)\]/g,
-    '<button class="citation-link" data-citation="$1" aria-label="Read passage $1">[$1]</button>');
   return text.split(/\n{2,}/).map(p => '<p>' + p.replace(/\n/g, '<br/>') + '</p>').join('');
 }
 
@@ -72,7 +71,8 @@ function appendUserMsg(text) {
   scrollToBottom();
 }
 
-function buildSourcesHtml(sources) {
+function buildSourcesHtml(sources, status) {
+  if (status === 'ok') sources = sources?.filter(source => source.cited);
   if (!sources?.length) return '';
   const uid = 'sources-' + (++sourceCounter);
   const cards = sources.map(source => {
@@ -80,44 +80,44 @@ function buildSourcesHtml(sources) {
     const reference = source.reference || source.chapter + '.' + source.verse;
     const excerpt = source.text || source.translation || '';
     return [
-      '<article class="src-card" data-citation="' + escHtml(source.citation_id || '') + '" tabindex="-1">',
+      '<article class="src-card">',
       '<div class="src-card-head"><div class="src-card-meta">',
-      '<span class="src-tag">[' + escHtml(source.citation_id || '') + '] ' + escHtml(label) + '</span>',
+      '<span class="src-tag">' + escHtml(label) + '</span>',
       '<span class="src-ref">' + escHtml(reference) + '</span></div></div>',
       source.edition ? '<p class="source-edition">Edition ' + escHtml(source.edition) + '</p>' : '',
       source.reference_status === 'requires_review' ? '<p class="inline-status">Source numbering requires review.</p>' : '',
+      source.url && /^https:\/\//i.test(source.url) ? '<a href="' + escHtml(source.url) + '" target="_blank" rel="noopener noreferrer">Open edition</a>' : '',
       '<p class="src-snip">' + escHtml(excerpt) + '</p></article>',
     ].join('');
   }).join('');
   return '<div class="sources-section"><button class="sources-toggle" aria-expanded="false" aria-controls="' +
-    uid + '">Read ' + sources.length + ' retrieved passages</button><div class="sources-list" id="' +
+    uid + '">' + (status === 'ok' ? 'Sources' : 'Retrieved passages') + ' (' + sources.length + ')</button><div class="sources-list" id="' +
     uid + '">' + cards + '</div></div>';
 }
 
-function appendBotMsg(answer, score, sources, method) {
+function appendBotMsg(data, request, replace) {
   const element = document.createElement('div');
   element.className = 'message bot-message';
-  const relevance = method === 'semantic' && Number.isFinite(score)
-    ? '<p class="source-edition">Retrieval similarity ' + Math.round(Math.max(0, Math.min(1, score)) * 100) + '%</p>' : '';
+  const parts = data.sections || [data];
   element.innerHTML = '<div class="bot-avatar" aria-hidden="true">&#2384;</div><div class="msg-bubble">' +
-    formatAnswer(answer) + relevance + buildSourcesHtml(sources) + '</div>';
-  const toggle = element.querySelector('.sources-toggle');
-  toggle?.addEventListener('click', () => {
-    const open = toggle.getAttribute('aria-expanded') !== 'true';
-    toggle.setAttribute('aria-expanded', String(open));
-    element.querySelector('.sources-list').classList.toggle('open', open);
-  });
-  element.querySelectorAll('.citation-link').forEach(button => {
-    button.addEventListener('click', () => {
-      const card = [...element.querySelectorAll('.src-card')].find(item => item.dataset.citation === button.dataset.citation);
-      if (!card) return;
-      toggle.setAttribute('aria-expanded', 'true');
-      element.querySelector('.sources-list').classList.add('open');
-      card.focus();
-      card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    parts.map(part => (part.question ? '<h3>' + escHtml(part.number + '. ' + part.question) + '</h3>' : '') +
+      formatAnswer(part.display_answer ?? part.answer) + buildSourcesHtml(part.sources, part.status)).join('') + '</div>';
+  element.querySelectorAll('.sources-toggle').forEach(toggle => {
+    toggle.addEventListener('click', () => {
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.nextElementSibling.classList.toggle('open', open);
     });
   });
-  messagesEl.appendChild(element);
+  if (request && parts.some(part => part.retryable)) {
+    const retry = document.createElement('button');
+    retry.className = 'sources-toggle';
+    retry.textContent = 'Retry answer';
+    retry.addEventListener('click', () => sendQuestion(request.question, request, element));
+    element.querySelector('.msg-bubble').appendChild(retry);
+  }
+  if (replace) replace.replaceWith(element);
+  else messagesEl.appendChild(element);
   scrollToBottom();
 }
 
@@ -128,24 +128,36 @@ async function fetchJson(url, options = {}) {
   return data;
 }
 
-async function sendQuestion(question) {
+async function sendQuestion(question, originalRequest, replace) {
   const text = question.trim();
   if (!text || activeRequest || text.length > settings.max_question_length) return;
   const controller = new AbortController();
   activeRequest = controller;
   const timer = setTimeout(() => controller.abort(), settings.request_timeout_ms);
-  appendUserMsg(text);
+  const request = originalRequest || { question: text, source_filter: activeFilter || null, previous_question: previousQuestion };
+  if (!replace) appendUserMsg(text);
   setLoading(true);
   try {
     const data = await fetchJson('/api/search', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: text, source_filter: activeFilter || null }),
+      body: JSON.stringify(request),
       signal: controller.signal,
     });
-    if (activeRequest === controller) appendBotMsg(data.answer, data.retrieval_score, data.sources, data.retrieval_method);
+    if (activeRequest === controller) {
+      if (!replace && request.source_filter === (activeFilter || null)) previousQuestion = data.context_question || null;
+      appendBotMsg(data, request, replace);
+    }
   } catch (error) {
     if (activeRequest === controller) {
-      appendBotMsg(controller.signal.aborted ? 'The request was cancelled or reached its time limit. You can try again.' : error.message, null, []);
+      const message = controller.signal.aborted ? 'The request was cancelled or reached its time limit. You can try again.' : error.message;
+      if (!replace) appendBotMsg({answer: message});
+      else {
+        const status = replace.querySelector('.retry-status') || document.createElement('p');
+        status.className = 'retry-status';
+        status.setAttribute('role', 'status');
+        status.textContent = message;
+        replace.querySelector('.msg-bubble').appendChild(status);
+      }
     }
   } finally {
     clearTimeout(timer);
@@ -274,6 +286,7 @@ document.getElementById('statsToggle').addEventListener('click', event => {
 });
 document.getElementById('clearChat').addEventListener('click', () => {
   activeRequest?.abort();
+  previousQuestion = null;
   activeRequest = null;
   setLoading(false);
   messagesEl.replaceChildren(welcomeTemplate.cloneNode(true));
@@ -286,6 +299,7 @@ document.querySelectorAll('.nav-item').forEach(button => {
       item.classList.toggle('active', item === button);
       item.setAttribute('aria-pressed', String(item === button));
     });
+    if (activeFilter !== button.dataset.val) previousQuestion = null;
     activeFilter = button.dataset.val;
     document.getElementById('breadcrumbFilter').textContent = button.textContent.trim();
     if (mobile.matches) closeSidebar();

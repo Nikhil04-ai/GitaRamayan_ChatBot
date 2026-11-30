@@ -104,6 +104,19 @@ def test_missing_and_invalid_embeddings_fail():
             api.validate_embeddings(vectors, 1)
 
 
+def test_batch_retries_malformed_provider_output_and_accepts_per_item_abstention():
+    api = configured_api()
+    api.gemini_api_key = "test-gemini"
+    responses = [
+        {"choices": [{"message": {"content": "Invalid JSON"}}]},
+        {"candidates": [{"content": {"parts": [{"text": '{"answers":["Answer [S1].","INSUFFICIENT_EVIDENCE"]}'}]}}]},
+    ]
+    with patch.object(api, "_request", side_effect=responses) as request:
+        answers = api.generate_batch(["Q1", "Q2"], "[S1] First\n[S2] Second", time.monotonic() + 10)
+    assert answers == ["Answer [S1].", "INSUFFICIENT_EVIDENCE"]
+    assert request.call_args_list[0].args[2]["response_format"] == {"type": "json_object"}
+
+
 def test_embedding_batch_must_be_complete():
     api = configured_api()
     with patch.object(api, "_request", return_value={"data": []}):
