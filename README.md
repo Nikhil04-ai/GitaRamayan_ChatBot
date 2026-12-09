@@ -8,7 +8,7 @@ Ask questions about the supplied Bhagavad Gita, six Ramayana kandas, and Mahabha
 
 All original documents are in `attached_assets/`. The six active source files are defined in `services/sources.py`. They contain 700 Gita verses in two complementary datasets, two Ramayana verse collections, 74 Ramayana character profiles, and 249 Mahabharata character profiles. The Ramayana collections cover Bala, Ayodhya, Aranya, Kishkindha, Sundara, and Yuddha kandas.
 
-The processor merges matching Gita translations with their questions and commentary, preserves alternate Ramayana wording and partial/grouped references, and reports data anomalies. The current corpus audit produces 44,018 chunks and 21,430 canonical passage references. It reports two blank translations and 15 references requiring numbering review. Source files remain the provenance record. Translator attribution and reuse terms require review.
+The processor merges matching Gita translations with their questions and commentary and preserves alternate Ramayana wording and partial or grouped references. The reviewed corpus contains 44,000 chunks and 21,406 canonical passage references. The importer excludes two empty translations and two editorial notes from verse search. The [reference review](evaluation/ramayana_review.md) records the evidence for all 15 originally flagged references. Translator attribution and reuse terms require review.
 
 **Windows quick start**
 
@@ -116,11 +116,16 @@ The API uses explicit unavailable states for provider and index failures. It ret
 node tests/test_frontend.cjs
 .\.venv\Scripts\python.exe evaluate.py --corpus-only --output evaluation/corpus_report.json
 .\.venv\Scripts\python.exe evaluate.py --retrieval-only --output evaluation/retrieval_baseline.json
-.\.venv\Scripts\python.exe evaluate.py --output evaluation/baseline.json
+.\.venv\Scripts\python.exe evaluate.py --output evaluation/latest_answers.json
+.\.venv\Scripts\python.exe evaluate.py --cases evaluation/conversations.json --output evaluation/latest_conversations.json
 ```
 
 The benchmark covers English, Hindi, Hinglish, aliases, exact references, source filters, unsupported questions, and ambiguous lookups. Reports include retrieval hits at five, expected statuses, returned-answer rate, citation ID validity, language and scripture breakdowns, latency, index artifact sizes, and a manual answer-support field. Expected-term matching is a diagnostic. Review the cited passages to judge whether each claim is supported. Rerunning evaluation replaces the report and resets manual review fields.
 
 A report with mode `blocked` identifies missing live prerequisites and leaves accuracy fields empty. The corpus audit runs without provider calls. CI runs regression tests and the corpus audit on Python 3.11 and 3.13.
+
+The [reviewed 21-case run](evaluation/answers_21_reviewed.json) preserves the pre-correction index ID and its returned passages. All 15 answerable questions received answers with valid citation IDs. Review against those passages rated 12 fully supported and three partially supported. The three family-count checks passed. The earlier 18-case report recorded 13 answers on 14 answerable questions. The workplace-duty question in the 21-case run missed the expected Gita 2.47 reference.
+
+The [conversation results](evaluation/conversation_results.json) use the context returned by each preceding turn. They cover the reason for Bhishma's vow in Hindi and Hinglish, a switch to Pandu, and a pronoun referring back to Pandu. Follow-ups check the returned status, cited passage, and expected answer terms.
 
 The improvement work and remaining live checks are tracked in [plan.md](plan.md). Qdrant's older standalone module is retained for reference and has an optional dependency group.

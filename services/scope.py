@@ -8,6 +8,7 @@ from config import Config
 from services.sources import normalize_name
 
 _TERMS = {
+    "भीष्म",
     "krishna", "krsna", "rama", "ram", "sita", "hanuman", "arjuna", "dharma", "karma",
     "yoga", "meditation", "gita", "bhagavad", "ramayana", "ramayan", "mahabharata",
     "moksha", "atman", "brahman", "devotion", "righteousness", "duty", "rebirth",

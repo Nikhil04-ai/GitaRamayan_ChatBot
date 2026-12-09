@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from config import Config
+from services.ramayana_review import exclusion_reason, reviewed_reference
 from services.sources import SOURCE_CATALOG, passage_metadata, numeric_reference, verse_reference
 from utils.text_utils import TextChunker
 
@@ -38,6 +39,13 @@ class DocumentProcessor:
         if not isinstance(translation, str) or not translation.strip():
             raise ValueError("Verse translation is empty")
         metadata = passage_metadata(source, chapter, verse, book)
+        if metadata["scripture"] == "ramayana":
+            corrected = reviewed_reference(metadata, translation.strip())
+            if corrected:
+                book, chapter, verse = corrected
+                original_id = metadata["passage_id"]
+                metadata = passage_metadata(source, chapter, verse, book)
+                metadata["original_passage_id"] = original_id
         metadata["question"] = str(row.get("question", "") or "")
         metadata["original_record"] = row
         return {
@@ -79,8 +87,9 @@ class DocumentProcessor:
             excluded = []
             for index, row in enumerate(data):
                 content = row.get("Content", row.get("Original_Text", row.get("verse")))
-                if isinstance(content, str) and not content.strip():
-                    excluded.append({"row_index": index, "reason": "empty_translation", "record": row})
+                reason = "empty_translation" if isinstance(content, str) and not content.strip() else exclusion_reason(row)
+                if reason:
+                    excluded.append({"row_index": index, "reason": reason, "record": row})
                     continue
                 records.append(self._verse_record(row, source))
             self.excluded_records[source] = excluded

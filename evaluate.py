@@ -29,13 +29,17 @@ def corpus_report(cases):
 
 def evaluate(service, cases, retrieval_only=False):
     records = []
+    contexts = {}
     for case in cases:
         started = time.monotonic()
+        parent = case.get("follows")
+        context = {"previous_question": contexts[parent]} if parent else {}
         result = service.search_and_answer(
-            case["question"], SOURCE_MAP.get(case.get("source_filter")), retrieval_only=retrieval_only
+            case["question"], SOURCE_MAP.get(case.get("source_filter")), retrieval_only=retrieval_only, **context
         )
+        contexts[case["id"]] = result.get("context_question")
         sources = result.get("sources", [])
-        retrieved = {source.get("passage_id") for source in sources}
+        retrieved = {source.get("passage_id") for source in sources[:5]}
         expected = set(case.get("expected_passages", []))
         scripture = "+".join(sorted({reference.split(":")[0] for reference in expected})) or "scope"
         citations = set(result.get("citations", []))
@@ -63,6 +67,15 @@ def evaluate(service, cases, retrieval_only=False):
             "seconds": round(time.monotonic() - started, 3),
             "answer": result.get("answer", ""), "sources": sources,
         })
+        if parent:
+            record = records[-1]
+            record.update(follows=parent, previous_question=context["previous_question"])
+            if not retrieval_only:
+                cited = {s["passage_id"] for s in sources if s["citation_id"] in citations}
+                record["followup_passed"] = bool(context["previous_question"]) and (
+                    record["expected_status_match"] is True and expected <= cited
+                    and record["expected_terms_present"] is not False
+                )
     retrieval = [record["retrieval_hit_at_5"] for record in records if record["retrieval_hit_at_5"] is not None]
     statuses = [record["expected_status_match"] for record in records if record["expected_status_match"] is not None]
     citations = [record["citation_ids_valid"] for record in records if record["citation_ids_valid"] is not None]
@@ -123,7 +136,9 @@ def main():
                 exit_code = 2
             else:
                 report = evaluate(service, cases, args.retrieval_only)
-                if any(row["family_count_supported"] is False for row in report["results"]):
+                if any(row["family_count_supported"] is False or row.get("followup_passed") is False
+                       or (not args.retrieval_only and row["expected_status_match"] is False)
+                       for row in report["results"]):
                     exit_code = 1
                 report["index"] = stats
                 directory = Config.INDEX_DIR / stats["build_id"]

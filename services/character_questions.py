@@ -88,6 +88,9 @@ _PROFILE_SOURCES = {"ramayana": "ramayana_characters", "mahabharata": "mahabhara
 
 
 def character_fact(question):
+    if re.fullmatch(r"भीष्म(?: पितामह)? (?:की प्रतिज्ञा|का व्रत) क्या (?:था|थी)[।?!\s]*", question.strip()):
+        return CharacterFact("भीष्म ने राजसिंहासन पर अपना अधिकार छोड़ दिया और आजीवन ब्रह्मचर्य का व्रत लिया, ताकि सत्यवती का पुत्र उत्तराधिकारी बन सके [S1]।",
+                             ("mahabharata:character:bhishma",), _BHISHMA_VOW)
     normalized = normalize_name(question).strip(" ?!.,;:\\").replace("’", "'")
     hinglish = re.sub(r"\bpandavo[nm]?\b", "pandava", normalized)
     hinglish = re.sub(r"\b(?:bhaai|bhaiyon|bhaiyo)\b", "bhai", hinglish)

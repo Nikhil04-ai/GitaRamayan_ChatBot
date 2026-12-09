@@ -30,8 +30,16 @@ def test_corpus_ingestion_preserves_variants_and_reports_anomalies():
     assert gita[0]["metadata"]["question"]
     assert gita[0]["metadata"]["source_keys"] == ["bhagavad_gita_qa", "processed_gita"]
     assert len({doc["metadata"]["document_id"] for doc in documents}) == len(documents)
-    assert sum(len(source["excluded_records"]) for source in processor.source_manifest) == 2
-    assert sum(len(source["references_requiring_review"]) for source in processor.source_manifest) == 15
+    exclusions = Counter(row["reason"] for source in processor.source_manifest for row in source["excluded_records"])
+    assert exclusions == {"empty_translation": 2, "editorial_note_outside_numbered_verses": 2}
+    assert all(not source["references_requiring_review"] for source in processor.source_manifest)
+    by_id = {doc["metadata"]["passage_id"] for doc in documents}
+    assert "ramayana:aranya:3:27" not in by_id and "ramayana:aranya:1:2000" not in by_id
+    corrected = [doc for doc in documents if doc["metadata"].get("original_passage_id") ==
+                 "ramayana:bala:51:22,23,24,2125,26,27,28a"]
+    assert {doc["metadata"]["edition"] for doc in corrected} == {"ramayana-verses", "ramayana-iyd"}
+    assert all("25" in doc["metadata"]["verse_members"] and "2125" not in doc["metadata"]["verse_members"]
+               for doc in corrected)
     assert len({doc["metadata"]["edition"] for doc in documents if doc["source"].startswith("ramayana_")}) == 3
 
 

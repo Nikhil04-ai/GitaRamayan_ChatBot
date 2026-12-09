@@ -324,6 +324,18 @@ def test_followup_uses_the_previous_subject_and_new_questions_replace_it(charact
     assert character_service.search_and_answer("Unhone aisa kyun kiya?")["status"] == "out_of_scope"
 
 
+def test_conversation_benchmark_uses_returned_context_and_citations(character_service):
+    import json
+    from config import Config
+    from evaluate import evaluate
+
+    cases = json.loads((Config.BASE_DIR / "evaluation/conversations.json").read_text(encoding="utf-8"))
+    rows = evaluate(character_service, cases)["results"]
+    assert all(row["expected_status_match"] and row["citation_ids_valid"] for row in rows)
+    assert all(row["followup_passed"] for row in rows if "follows" in row)
+    character_service.api_client.generate_answer.assert_not_called()
+
+
 def test_outage_batch_keeps_a_direct_verse_and_a_retryable_preview():
     service = service_with_answer()
     service.api_client.generate_batch.side_effect = GenerationUnavailable()

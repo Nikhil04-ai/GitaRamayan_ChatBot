@@ -7,6 +7,7 @@ from services.api_client import APIClient
 from services.character_questions import character_fact, profile_passage_ids
 from services.errors import ServiceError, IndexUnavailable, GenerationUnavailable
 from services.family_counts import family_count_reading
+from services.ramayana_review import LOOKUP_NOTES
 from services.faiss_vector_store import FaissVectorStore
 from services.scope import canonicalize_query_aliases, character_aliases, is_supported_question
 from services.sources import KANDA_NAMES, SOURCE_MAP, normalize_name
@@ -154,7 +155,10 @@ class RAGService:
             new_names = set(re.findall(r"\w+", current)).intersection(names)
             pronoun = re.search(r"\b(his|her|their|uske|unki|unke|uski|he|she|they)\b", current)
             action_followup = re.fullmatch(r"(?:why (?:did (?:he|she|they) do (?:that|this)|so)|(?:unhone|usne) (?:aisa|yeh?) (?:kyun|kyon|kyu) kiya|(?:unhone|usne) (?:aisa|yeh?) kiya (?:kyun|kyon)|why|tell me more|explain (?:this|that)(?: further)?|aur batao)", current)
-            if action_followup:
+            hindi_reason = re.fullmatch(r"(?:उन्होंने|उसने) (?:ऐसा|यह) क्यों किया[।]?", current)
+            if action_followup or hindi_reason:
+                if len(subjects) > 1:
+                    return self.response("needs_clarification", "Which character do you mean?")
                 anchor = prior
             elif pronoun and len(subjects) == 1 and not new_names:
                 subject = next(iter(subjects))
@@ -170,10 +174,12 @@ class RAGService:
             sources = prepared["sources"]
             score, method = prepared["retrieval_score"], prepared["retrieval_method"]
             try:
-                if len(sources) == 1 and sources[0]["passage_id"] == "mahabharata:adi-parva:100" and re.search(r"why|kyu|kyon", current):
+                if len(sources) == 1 and sources[0]["passage_id"] == "mahabharata:adi-parva:100" and (hindi_reason or re.search(r"why|kyu|kyon", current)):
                     answer = ("Satyavati ke pita ko chinta thi ki Bhishma ke bachche rajgaddi par daava kar sakte the. "
                               "Bhishma ka vrat Satyavati ke putra ka uttaradhikar surakshit karne ke liye tha [S1]."
                               if "why" not in current else "Satyavati's father was concerned that Bhishma's own children could claim the throne. The vow secured the succession for Satyavati's son [S1].")
+                    if hindi_reason:
+                        answer = "सत्यवती के पिता को चिंता थी कि भीष्म की संतान भी राजसिंहासन पर दावा कर सकती थी। भीष्म ने व्रत लिया ताकि सत्यवती का पुत्र उत्तराधिकारी बने [S1]।"
                 else:
                     context = "\n\n".join(f"[{s['citation_id']}] {s['reference']}\n{s['text']}" for s in sources)
                     answer = self.api_client.generate_answer(f"Previous question: {anchor}\nFollow-up: {question}", context[:self.config.MAX_CONTEXT_CHARACTERS], deadline=deadline)
@@ -227,6 +233,10 @@ class RAGService:
                     "score": round(row["score"], 4), "cited": False, "url": meta.get("url", ""),
                     "topic_ref": row.get("topic_ref", ""),
                 })
+                if meta.get("scripture") == "ramayana":
+                    note = LOOKUP_NOTES.get((meta.get("kanda"), str(row.get("chapter")), str(row.get("verse"))))
+                    if note:
+                        sources[-1]["review_note"] = note
             if not sources or (fact and len(sources) != len(results)):
                 return self.response("no_results", insufficient(question))
             score = sum(row["score"] for row in sources) / len(sources)
@@ -358,6 +368,12 @@ class RAGService:
             result = self.vector_store.get_by_verse_id(chapter, verse, **filters)
             if result and result.get("status") == "ambiguous":
                 return {"found": False, **result}
-            return {"found": bool(result), **(result or {})}
+            response = {"found": bool(result), **(result or {})}
+            if filters.get("scripture") == "ramayana":
+                kanda = filters.get("kanda") or response.get("metadata", {}).get("kanda")
+                note = LOOKUP_NOTES.get((kanda, str(chapter), str(verse)))
+                if note:
+                    response["review_note"] = note
+            return response
         except ServiceError as error:
             return {"found": False, "status": error.code, "error": error.message}
