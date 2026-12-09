@@ -83,6 +83,23 @@ _RAMAYANA = (
     (("shambuk\\w*|sambuka",), "@shambuka-valmiki"),
 )
 
+# Devanagari vowel signs are part of a word even though Python's \b excludes them.
+_EPISODE_WORD = r"[\w\u0900-\u0963\u0966-\u097f]"
+RAMAYANA_EPISODE_REASON = re.compile(
+    rf"(?<!{_EPISODE_WORD})(?:why|reason|kyu[nm]?|kyo[nm]?|क्यों|क्यूँ|क्यूं|किस\s*(?:लिए|कारण)|क्या वजह)(?!{_EPISODE_WORD})"
+)
+_OTHER_RAMAYANA_EDITION = re.compile(
+    r"\bram(?:a)?charit(?:a)?manas\b|\btulsidas\b|\buttara?\s*kand\w*\b|रामचरितमानस|तुलसीदास|उत्तर\s*कां?ड"
+)
+_RAMAYANA_EPISODES = (
+    ((r"hanuma(?:n|na)|हनुमान", r"sita|seeta|सीता", r"ring|ang[uo]+(?:th|t)i|mudrika|अंगूठी|अँगूठी|मुद्रिका"),
+     "sundara:36.2 sundara:36.3"),
+    ((r"sita|seeta|सीता", r"rama?|shri ram|(?:श्री\s*)?राम", r"forest|exile|van\s*vaas|van\s*vas|वनवास|वन|जंगल"),
+     "ayodhya:27.4 ayodhya:27.6"),
+    ((r"rama?|shri ram|(?:श्री\s*)?राम", r"exile|van\s*vaas|van\s*vas|वनवास"),
+     "ayodhya:18.35 ayodhya:19.8 ayodhya:19.22"),
+)
+
 
 def topic_references(question):
     query = normalize_name(question)
@@ -91,6 +108,12 @@ def topic_references(question):
         for concepts, references in topics:
             if all(re.search(r"\b(?:" + expression + r")\b", query) for expression in concepts):
                 hits.extend((scripture, ref) for ref in references.split())
+    episode_query = question.casefold()
+    if RAMAYANA_EPISODE_REASON.search(episode_query) and not _OTHER_RAMAYANA_EDITION.search(episode_query):
+        for concepts, references in _RAMAYANA_EPISODES:
+            if all(re.search(rf"(?<!{_EPISODE_WORD})(?:{concept})(?!{_EPISODE_WORD})", episode_query) for concept in concepts):
+                hits.extend(("ramayana", ref) for ref in references.split())
+                break
     if re.search(r"\bram(?:a)?charit(?:a)?manas\b|\btulsidas\b", query):
         refs = {ref for _, ref in hits}
         if "yuddha:116.18" in refs:

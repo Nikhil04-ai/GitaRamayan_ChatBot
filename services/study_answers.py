@@ -1,7 +1,9 @@
-"""Bilingual study notes keyed to the passages needed to substantiate each answer."""
+"""Study notes keyed to the passages needed to substantiate each answer."""
 
 import re
 from dataclasses import dataclass
+
+from services.topic_passages import RAMAYANA_EPISODE_REASON
 
 
 @dataclass(frozen=True)
@@ -10,9 +12,22 @@ class StudyNote:
     references: str
     english: str
     hinglish: str
+    hindi: str | None = None
 
 
 _NOTES = (
+    StudyNote(RAMAYANA_EPISODE_REASON.pattern, "ayodhya:18.35 ayodhya:19.8 ayodhya:19.22",
+              "Kaikeyi tells Rama that his father's promise requires him to spend fourteen years in the forest {0}. Rama agrees to honor Dasharatha's promise and explains that serving his father and obeying his command is his highest duty {1}{2}.",
+              "Kaikeyi ne Ram se kaha ki pita ke vachan ke anusaar unhe chaudah saal van mein rehna hoga {0}. Ram ne Dasharatha ka vachan nibhane ke liye vanvas sweekar kiya. Unhone pita ki seva aur unki aagya ka paalan apna sabse bada kartavya bataya {1}{2}.",
+              "कैकेयी ने राम से कहा कि पिता के वचन के अनुसार उन्हें चौदह वर्ष वन में रहना होगा {0}। राम ने दशरथ का वचन निभाने के लिए वनवास स्वीकार किया। उन्होंने पिता की सेवा और उनकी आज्ञा का पालन अपना सबसे बड़ा कर्तव्य बताया {1}{2}।"),
+    StudyNote(RAMAYANA_EPISODE_REASON.pattern, "ayodhya:27.4 ayodhya:27.6",
+              "Sita says that she shares her husband's fate and therefore sees forest life as her lot too {0}. She is determined to accompany Rama and says she would go ahead of him and tread down the thorns on the path {1}.",
+              "Sita kehti hain ki ve apne pati ke bhaagya mein saajhedaar hain, isliye van mein rehna unka bhi bhaagya hai {0}. Ve Ram ke saath jaane ke liye dridh hain aur kehti hain ki ve unse aage chal kar raaste ke kaanton ko daba dengi {1}.",
+              "सीता कहती हैं कि वे अपने पति के भाग्य की सहभागी हैं, इसलिए वन में रहना उनका भी भाग्य है {0}। वे राम के साथ जाने के लिए दृढ़ हैं और कहती हैं कि वे उनसे आगे चलकर रास्ते के काँटों को रौंद देंगी {1}।"),
+    StudyNote(RAMAYANA_EPISODE_REASON.pattern, "sundara:36.2 sundara:36.3",
+              "Hanuman presents the ring marked with Rama's name as proof that he is Rama's messenger {0}. He tells Sita that Rama gave him the ring so he could gain her trust and reassure her {1}.",
+              "Hanuman Ram ke naam wali anguthi dikhakar apni pehchaan Ram ke doot ke roop mein batate hain {0}. Ve Sita se kehte hain ki Ram ne unhe yeh anguthi di thi taaki ve unka vishwas jeet saken aur unhe dhaadhas de saken {1}.",
+              "हनुमान राम के नाम वाली अंगूठी दिखाकर अपनी पहचान राम के दूत के रूप में बताते हैं {0}। वे सीता से कहते हैं कि राम ने उन्हें यह अंगूठी दी थी ताकि वे उनका विश्वास जीत सकें और उन्हें ढाढ़स दे सकें {1}।"),
     StudyNote(r"responsib|accountab|zimmedar|jimmedar", "18.61 5.14 5.15 18.63",
               "Krishna describes the Lord dwelling in every heart {0}. He also says the Lord does not assign people's actions or take on their wrongdoing {1}{2}. He asks Arjuna to reflect and choose how to act {3}. Taken together, these verses leave room for personal responsibility {0}{3}.",
               "Krishna kehte hain ki Bhagwan har jeev ke hriday mein hain {0}. Bhagwan kisi ka karm tay nahi karte aur kisi ka paap apne upar nahi lete {1}{2}. Krishna Arjuna se vichar karke apni ichha se faisla karne ko kehte hain {3}. In shlokon ko saath padhein toh Ishwar par vishwas ke saath apne chunav ki zimmedari bhi bani rehti hai {0}{3}."),
@@ -78,14 +93,15 @@ _NOTES = (
 
 def study_answer(question, sources):
     query = question.casefold()
-    if re.search(r"[\u0900-\u097f]|\b(translate|answer in|reply in|respond in|in (?:hindi|english|french)|mein jawab|how old|who wrote|when was|kab hua|who translated|write a|compose|essay)\b", query):
+    if re.search(r"\b(translate|answer in|reply in|respond in|in (?:hindi|english|french)|mein jawab|how old|who wrote|when was|kab hua|who translated|write a|compose|essay)\b", query):
         return None
+    hindi = re.search(r"[\u0900-\u097f]", query)
     by_ref = {s["topic_ref"]: "[" + s["citation_id"] + "]" for s in sources if s.get("topic_ref")}
     hinglish = re.search(r"\b(agar|kya|kyun|kyon|kaise|nahi|nahin|hai|hain|ka|ki|ko|toh|batao)\b", query)
     matches = []
     for note in _NOTES:
         refs = note.references.split()
-        if all(ref in by_ref for ref in refs) and re.search(note.intent, query):
+        if (not hindi or note.hindi) and all(ref in by_ref for ref in refs) and re.search(note.intent, query):
             matches.append((note, refs))
     if not matches:
         return None
@@ -93,5 +109,5 @@ def study_answer(question, sources):
     note, refs = max(matches, key=lambda match: len(match[1]))
     if any(set(refs).isdisjoint(other_refs) for _, other_refs in matches):
         return None
-    template = note.hinglish if hinglish else note.english
+    template = note.hindi if hindi else (note.hinglish if hinglish else note.english)
     return template.format(*(by_ref[ref] for ref in refs))
