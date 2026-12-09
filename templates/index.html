@@ -39,24 +39,12 @@
           </select>
         </div>
         <div class="verse-row">
-          <label class="sr-only" for="verseChapter">Chapter or sarga</label>
-          <input id="verseChapter" class="verse-input" type="number" placeholder="Chapter" min="1" max="1000" required />
-          <span class="verse-dot" aria-hidden="true">·</span>
-          <label class="sr-only" for="verseVerse">Verse or shloka</label>
-          <input id="verseVerse" class="verse-input" type="number" placeholder="Verse" min="1" max="100000" required />
+          <label><span id="chapterLabel">Chapter</span><input id="verseChapter" class="verse-input" type="number" inputmode="numeric" placeholder="2" min="1" max="1000" required /></label>
+          <label><span id="verseLabel">Verse</span><input id="verseVerse" class="verse-input" type="number" inputmode="numeric" placeholder="47" min="1" max="100000" required /></label>
         </div>
         <button class="verse-btn" id="verseLookup" type="submit">Look up verse →</button>
         <p id="verseStatus" class="inline-status" role="status"></p>
       </form>
-    </section>
-    <div class="sidebar-divider"></div>
-    <section class="sidebar-section" aria-label="Suggested questions">
-      <p class="nav-label">Suggested questions</p>
-      <ul class="prompt-list">
-        <li><button class="prompt-item" data-q="What does Krishna teach about duty in Gita 2.47?">Krishna on duty</button></li>
-        <li><button class="prompt-item" data-q="Who is Hanuman in the Ramayana?">Who is Hanuman?</button></li>
-        <li><button class="prompt-item" data-q="Explain Gita 2.20.">The eternal soul</button></li>
-      </ul>
     </section>
     <div class="sidebar-footer">
       <div class="db-status"><span class="status-dot" id="statusDot" aria-hidden="true"></span><span id="statusText">Checking index…</span></div>
@@ -67,6 +55,7 @@
     <header class="topbar">
       <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle source panel" aria-controls="sidebar" aria-expanded="true">☰</button>
       <div class="topbar-breadcrumb"><span class="breadcrumb-root">DharmaBot</span><span class="breadcrumb-sep">/</span><span class="breadcrumb-active" id="breadcrumbFilter">All texts</span></div>
+      <button class="btn-outline mobile-lookup" id="openLookup" aria-haspopup="dialog" aria-controls="lookupDialog">Look up verse</button>
       <button class="btn-outline" id="clearChat">Clear chat</button>
     </header>
     <div class="stats-drawer" id="statsDrawer" inert>
@@ -82,11 +71,15 @@
           <div class="welcome-om" aria-hidden="true">ॐ</div>
           <h1 class="welcome-title">Explore the sacred texts</h1>
           <p class="welcome-desc">Ask about the Bhagavad Gita, six Ramayana kandas, and Mahabharata characters. Open the cited passages to read the supporting text.</p>
-          <div class="welcome-chips"><span class="chip" id="docCountChip">Checking index…</span></div>
+          <div class="welcome-questions" role="group" aria-label="Suggested questions"></div>
         </div>
       </div>
     </div>
     <div class="input-area">
+      <div class="undo-notice" id="undoNotice" hidden>
+        <span role="status">Chat cleared. Undo is available for 10 seconds.</span>
+        <button class="btn-outline" id="undoClear" type="button">Undo</button>
+      </div>
       <p id="liveStatus" class="inline-status" role="status"></p>
       <div class="input-box">
         <label class="sr-only" for="chatInput">Your scripture question</label>
@@ -100,6 +93,9 @@
       <p class="input-hint" id="inputHint"><kbd>Enter</kbd> to send · <kbd>Shift+Enter</kbd> for a new line</p>
     </div>
   </main>
+  <dialog class="lookup-dialog" id="lookupDialog" aria-labelledby="lookupTitle">
+    <div class="modal-head"><h2 class="modal-title" id="lookupTitle">Look up verse</h2><button class="modal-close" id="closeLookup" aria-label="Close verse lookup">×</button></div>
+  </dialog>
   <div class="modal-backdrop" id="verseModal" aria-hidden="true" inert>
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalRef">
       <div class="modal-head"><h2 class="modal-title" id="modalRef">Verse</h2><button class="modal-close" id="modalClose" aria-label="Close verse">×</button></div>

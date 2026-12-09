@@ -12,15 +12,28 @@ const sidebarClose = document.getElementById('sidebarClose');
 const mainContent = document.getElementById('mainContent');
 const verseModal = document.getElementById('verseModal');
 const modalClose = document.getElementById('modalClose');
+const lookupDialog = document.getElementById('lookupDialog');
+const lookupShortcut = document.getElementById('openLookup');
+const verseForm = document.getElementById('verseForm');
+const sidebarFormParent = verseForm.parentElement;
+const verseScripture = document.getElementById('verseScripture');
 const liveStatus = document.getElementById('liveStatus');
+const undoNotice = document.getElementById('undoNotice');
 const mobile = window.matchMedia('(max-width: 768px)');
-const welcomeTemplate = document.querySelector('.welcome-card').cloneNode(true);
+const welcomeCard = document.querySelector('.welcome-card');
+const starterQuestions = {
+  gita: ['Explain Gita 2.47', 'What does Gita 2.20 say about the soul?', 'Read Gita 3.19'],
+  ramayana: ['Who is Hanuman?', 'Explain Sundara Kanda 36.3', 'Who is Sita in the Ramayana?'],
+  mahabharata: ['Who is Bhishma?', 'Who is Arjuna in the Mahabharata?', 'Who are the Pandavas?'],
+};
 let activeFilter = '';
 let previousQuestion = null;
 let activeRequest = null;
 let verseRequest = null;
 let previousFocus = null;
 let sourceCounter = 0;
+let clearedChat = null;
+let undoTimer = null;
 
 function escHtml(value) {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -43,6 +56,7 @@ function setLoading(value) {
   cancelBtn.hidden = !value;
   liveStatus.textContent = value ? 'Searching the texts...' : '';
   messagesEl.setAttribute('aria-busy', String(value));
+  messagesEl.querySelectorAll('.recovery-actions button').forEach(button => { button.disabled = value; });
 }
 
 function setSidebar(open) {
@@ -63,12 +77,57 @@ function closeSidebar() {
   sidebarToggle.focus();
 }
 
+function showStarterQuestions() {
+  const questions = starterQuestions[activeFilter] || Object.values(starterQuestions).map(group => group[0]);
+  const group = welcomeCard.querySelector('.welcome-questions');
+  group.replaceChildren(...questions.map(question => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = question;
+    button.addEventListener('click', () => sendQuestion(question));
+    return button;
+  }));
+}
+
 function appendUserMsg(text) {
+  welcomeCard.remove();
   const element = document.createElement('div');
   element.className = 'message user-message';
   element.innerHTML = '<div class="user-avatar" aria-hidden="true">You</div><div class="msg-bubble">' + escHtml(text) + '</div>';
   messagesEl.appendChild(element);
   scrollToBottom();
+}
+
+function addVerseLinks(section, part) {
+  // A passage preview quotes only the first retrieved source.
+  const sources = part.status === 'passage_preview' ? part.sources?.slice(0, 1) : part.sources?.filter(s => s.cited);
+  const verses = (sources || []).filter(source => {
+    const scripture = settings.sources[source.source]?.scripture;
+    return (scripture === 'gita' || scripture === 'ramayana') && source.chapter && source.verse &&
+      source.reference && (source.translation || source.sanskrit);
+  });
+  if (!verses.length) return;
+  const links = document.createElement('div');
+  links.className = 'verse-links';
+  for (const source of verses) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.setAttribute('aria-haspopup', 'dialog');
+    const multipleEditions = verses.some(other => other !== source && other.reference === source.reference);
+    link.textContent = multipleEditions && source.edition ? source.reference + ' · ' + source.edition : source.reference;
+    link.addEventListener('click', () => {
+      resetVerseRequest();
+      openVerseReader(source, link);
+    });
+    links.appendChild(link);
+    if (source.reference_status === 'requires_review') {
+      const note = document.createElement('span');
+      note.className = 'inline-status';
+      note.textContent = 'Source numbering requires review.';
+      links.appendChild(note);
+    }
+  }
+  section.appendChild(links);
 }
 
 function buildSourcesHtml(sources, status) {
@@ -99,9 +158,16 @@ function appendBotMsg(data, request, replace) {
   const element = document.createElement('div');
   element.className = 'message bot-message';
   const parts = data.sections || [data];
-  element.innerHTML = '<div class="bot-avatar" aria-hidden="true">&#2384;</div><div class="msg-bubble">' +
-    parts.map(part => (part.question ? '<h3>' + escHtml(part.number + '. ' + part.question) + '</h3>' : '') +
-      formatAnswer(part.display_answer ?? part.answer) + buildSourcesHtml(part.sources, part.status)).join('') + '</div>';
+  element.innerHTML = '<div class="bot-avatar" aria-hidden="true">&#2384;</div><div class="msg-bubble"></div>';
+  const bubble = element.querySelector('.msg-bubble');
+  for (const part of parts) {
+    const section = document.createElement('div');
+    section.innerHTML = (part.question ? '<h3>' + escHtml(part.number + '. ' + part.question) + '</h3>' : '') +
+      formatAnswer(part.display_answer ?? part.answer);
+    addVerseLinks(section, part);
+    section.insertAdjacentHTML('beforeend', buildSourcesHtml(part.sources, part.status));
+    bubble.appendChild(section);
+  }
   element.querySelectorAll('.sources-toggle').forEach(toggle => {
     toggle.addEventListener('click', () => {
       const open = toggle.getAttribute('aria-expanded') !== 'true';
@@ -109,12 +175,34 @@ function appendBotMsg(data, request, replace) {
       toggle.nextElementSibling.classList.toggle('open', open);
     });
   });
-  if (request && parts.some(part => part.retryable)) {
+  if (request && parts.some(part => part.retryable || part.status?.endsWith('unavailable'))) {
+    const actions = document.createElement('div');
+    actions.className = 'recovery-actions';
     const retry = document.createElement('button');
-    retry.className = 'sources-toggle';
-    retry.textContent = 'Retry answer';
+    retry.type = 'button';
+    retry.className = 'btn-outline';
+    retry.textContent = data.recovery === 'failed' || data.status?.endsWith('unavailable') ? 'Try again' : 'Retry answer';
     retry.addEventListener('click', () => sendQuestion(request.question, request, element));
-    element.querySelector('.msg-bubble').appendChild(retry);
+    actions.appendChild(retry);
+    bubble.appendChild(actions);
+  }
+  if (request && data.recovery === 'cancelled') {
+    const actions = document.createElement('div');
+    actions.className = 'recovery-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'btn-outline';
+    edit.textContent = 'Edit question';
+    edit.addEventListener('click', () => {
+      if (activeRequest) return;
+      document.querySelector('.nav-item[data-val="' + (request.source_filter || '') + '"]').click();
+      previousQuestion = request.previous_question;
+      chatInput.value = request.question;
+      autoResize();
+      chatInput.focus();
+    });
+    actions.appendChild(edit);
+    bubble.appendChild(actions);
   }
   if (replace) replace.replaceWith(element);
   else messagesEl.appendChild(element);
@@ -132,9 +220,11 @@ async function sendQuestion(question, originalRequest, replace) {
   const text = question.trim();
   if (!text || activeRequest || text.length > settings.max_question_length) return;
   const controller = new AbortController();
-  activeRequest = controller;
-  const timer = setTimeout(() => controller.abort(), settings.request_timeout_ms);
   const request = originalRequest || { question: text, source_filter: activeFilter || null, previous_question: previousQuestion };
+  const turn = {controller, request, replace};
+  activeRequest = turn;
+  const timer = setTimeout(() => controller.abort('timeout'), settings.request_timeout_ms);
+  dismissUndo();
   if (!replace) appendUserMsg(text);
   setLoading(true);
   try {
@@ -143,28 +233,29 @@ async function sendQuestion(question, originalRequest, replace) {
       body: JSON.stringify(request),
       signal: controller.signal,
     });
-    if (activeRequest === controller) {
-      if (!replace && request.source_filter === (activeFilter || null)) previousQuestion = data.context_question || null;
+    if (activeRequest === turn) {
+      if (request.source_filter === (activeFilter || null) && (!replace || replace === messagesEl.lastElementChild)) {
+        previousQuestion = data.context_question || null;
+      }
       appendBotMsg(data, request, replace);
     }
   } catch (error) {
-    if (activeRequest === controller) {
-      const message = controller.signal.aborted ? 'The request was cancelled or reached its time limit. You can try again.' : error.message;
-      if (!replace) appendBotMsg({answer: message});
-      else {
-        const status = replace.querySelector('.retry-status') || document.createElement('p');
-        status.className = 'retry-status';
-        status.setAttribute('role', 'status');
-        status.textContent = message;
-        replace.querySelector('.msg-bubble').appendChild(status);
-      }
+    if (activeRequest === turn) {
+      const cancelled = controller.signal.reason === 'cancelled';
+      const message = controller.signal.aborted ? 'The answer took too long. Try again.' :
+        error instanceof TypeError || error instanceof SyntaxError ? 'The connection failed. Try again.' : error.message;
+      appendBotMsg({
+        answer: cancelled ? 'Question cancelled. You can edit it and send it again.' : message,
+        recovery: cancelled ? 'cancelled' : 'failed',
+        retryable: !cancelled,
+      }, request, replace);
     }
   } finally {
     clearTimeout(timer);
-    if (activeRequest === controller) {
+    if (activeRequest === turn) {
       activeRequest = null;
       setLoading(false);
-      chatInput.focus();
+      if (!mainContent.inert && !lookupDialog.open) chatInput.focus();
     }
   }
 }
@@ -195,8 +286,6 @@ async function loadStats() {
     document.getElementById('statStatus').textContent = data.status || 'unavailable';
     dot.className = 'status-dot ' + (ready ? 'online' : 'offline');
     status.textContent = ready ? (data.embeddings_configured ? 'Index ready' : 'Verse lookup ready') : 'Index unavailable';
-    const chip = document.getElementById('docCountChip');
-    if (chip) chip.textContent = ready ? data.total_documents.toLocaleString() + ' passage chunks' : 'Index unavailable';
   } catch {
     dot.className = 'status-dot offline';
     status.textContent = 'Server unavailable';
@@ -208,17 +297,73 @@ function closeModal() {
   verseModal.inert = true;
   verseModal.setAttribute('aria-hidden', 'true');
   setSidebar(!sidebar.classList.contains('collapsed'));
-  if (previousFocus && !previousFocus.closest('[inert]')) previousFocus.focus();
+  if (previousFocus?.isConnected && previousFocus.getClientRects().length && !previousFocus.closest('[inert]')) previousFocus.focus({preventScroll: true});
   else if (mainContent.inert) sidebarClose.focus();
   else sidebarToggle.focus();
   previousFocus = null;
 }
 
+function openVerseReader(data, opener) {
+  document.getElementById('modalRef').textContent = data.reference || 'Chapter ' + data.chapter + ', verse ' + data.verse;
+  const body = document.getElementById('modalBody');
+  body.replaceChildren();
+  const numbering = data.reference_status || data.metadata?.reference_status;
+  const fields = [
+    ['Source note', [data.review_note, numbering === 'requires_review' && 'Source numbering requires review.'].filter(Boolean).join(' ')],
+    ['Edition', data.edition || data.metadata?.edition],
+    ['Sanskrit', data.sanskrit, 'sa'], ['Translation', data.translation], ['Commentary', data.explanation],
+    ...(data.variants || []).map(variant => [variant.edition || variant.source, variant.translation]),
+  ];
+  for (const [label, value, language] of fields) {
+    if (!value) continue;
+    const field = document.createElement('div');
+    field.className = 'verse-field';
+    const heading = document.createElement('h3');
+    heading.className = 'vf-label';
+    heading.textContent = label;
+    const paragraph = document.createElement('p');
+    paragraph.className = 'vf-val';
+    paragraph.textContent = value;
+    if (language) paragraph.lang = language;
+    field.append(heading, paragraph);
+    body.appendChild(field);
+  }
+  previousFocus = opener;
+  verseModal.inert = false;
+  verseModal.setAttribute('aria-hidden', 'false');
+  verseModal.classList.add('open');
+  setSidebar(!sidebar.classList.contains('collapsed'));
+  body.scrollTop = 0;
+  modalClose.focus();
+}
+
+function resetVerseRequest() {
+  verseRequest?.abort();
+  verseRequest = null;
+  document.getElementById('verseStatus').textContent = '';
+}
+
+function updateVerseFields() {
+  const ramayana = verseScripture.value === 'ramayana';
+  document.getElementById('kandaField').hidden = !ramayana;
+  document.getElementById('chapterLabel').textContent = ramayana ? 'Sarga' : 'Chapter';
+  document.getElementById('verseLabel').textContent = ramayana ? 'Shloka' : 'Verse';
+  document.getElementById('verseChapter').placeholder = ramayana ? '1' : '2';
+  document.getElementById('verseVerse').placeholder = ramayana ? '1' : '47';
+}
+
+function closeLookup() {
+  resetVerseRequest();
+  lookupDialog.close();
+  sidebarFormParent.appendChild(verseForm);
+}
+
 async function lookupVerse() {
+  const opener = lookupDialog.open ? lookupShortcut : document.activeElement;
   const status = document.getElementById('verseStatus');
   const chapter = document.getElementById('verseChapter').value;
   const verse = document.getElementById('verseVerse').value;
-  const scripture = document.getElementById('verseScripture').value;
+  const scripture = verseScripture.value;
   const query = new URLSearchParams({ scripture });
   if (scripture === 'ramayana') query.set('kanda', document.getElementById('verseKanda').value);
   verseRequest?.abort();
@@ -230,36 +375,17 @@ async function lookupVerse() {
     const data = await fetchJson('/api/verse/' + encodeURIComponent(chapter) + '/' + encodeURIComponent(verse) + '?' + query, { signal: controller.signal });
     if (verseRequest !== controller) return;
     if (!data.found) {
-      status.textContent = data.error || 'This verse is outside the available coverage.';
+      status.textContent = data.review_note || data.error || 'This verse is outside the available coverage.';
       return;
     }
     status.textContent = '';
-    document.getElementById('modalRef').textContent = data.reference || 'Chapter ' + chapter + ', verse ' + verse;
-    const body = document.getElementById('modalBody');
-    body.replaceChildren();
-    const fields = [
-      ['Edition', data.metadata?.edition],
-      ['Sanskrit', data.sanskrit], ['Translation', data.translation], ['Commentary', data.explanation],
-      ...(data.variants || []).map(variant => [variant.edition || variant.source, variant.translation]),
-    ];
-    for (const [label, value] of fields) {
-      if (!value) continue;
-      const field = document.createElement('div');
-      field.className = 'verse-field';
-      field.innerHTML = '<h3 class="vf-label">' + escHtml(label) + '</h3><p class="vf-val">' + escHtml(value) + '</p>';
-      body.appendChild(field);
-    }
-    previousFocus = document.activeElement;
-    verseModal.inert = false;
-    verseModal.setAttribute('aria-hidden', 'false');
-    verseModal.classList.add('open');
-    setSidebar(!sidebar.classList.contains('collapsed'));
-    body.scrollTop = 0;
-    modalClose.focus();
+    if (lookupDialog.open) closeLookup();
+    openVerseReader({chapter, verse, ...data}, opener);
   } catch (error) {
     if (verseRequest === controller) status.textContent = controller.signal.aborted ? 'Verse lookup reached its time limit. Try again.' : error.message;
   } finally {
     clearTimeout(timer);
+    if (verseRequest === controller) verseRequest = null;
   }
 }
 
@@ -268,7 +394,7 @@ chatInput.addEventListener('input', autoResize);
 chatInput.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submitQuestion(); }
 });
-cancelBtn.addEventListener('click', () => activeRequest?.abort());
+cancelBtn.addEventListener('click', () => activeRequest?.controller.abort('cancelled'));
 sidebarToggle.addEventListener('click', () => {
   const open = sidebar.classList.contains('collapsed');
   setSidebar(open);
@@ -276,7 +402,10 @@ sidebarToggle.addEventListener('click', () => {
 });
 sidebarClose.addEventListener('click', closeSidebar);
 sidebarBackdrop.addEventListener('click', closeSidebar);
-mobile.addEventListener('change', () => setSidebar(!mobile.matches));
+mobile.addEventListener('change', () => {
+  if (lookupDialog.open) closeLookup();
+  setSidebar(!mobile.matches);
+});
 document.getElementById('statsToggle').addEventListener('click', event => {
   const drawer = document.getElementById('statsDrawer');
   const open = drawer.classList.toggle('open');
@@ -284,13 +413,45 @@ document.getElementById('statsToggle').addEventListener('click', event => {
   event.currentTarget.setAttribute('aria-expanded', String(open));
   if (open) loadStats();
 });
+function dismissUndo() {
+  clearTimeout(undoTimer);
+  undoTimer = null;
+  clearedChat = null;
+  if (undoNotice.contains(document.activeElement)) chatInput.focus();
+  undoNotice.hidden = true;
+}
+
 document.getElementById('clearChat').addEventListener('click', () => {
-  activeRequest?.abort();
-  previousQuestion = null;
+  if (!messagesEl.querySelector('.message')) return;
+  dismissUndo();
+  if (activeRequest) {
+    const {controller, request, replace} = activeRequest;
+    controller.abort('cleared');
+    appendBotMsg({
+      answer: 'Question cancelled when the chat was cleared. You can edit it and send it again.',
+      recovery: 'cancelled',
+    }, request, replace);
+  }
   activeRequest = null;
   setLoading(false);
-  messagesEl.replaceChildren(welcomeTemplate.cloneNode(true));
-  loadStats();
+  clearedChat = {
+    messages: [...messagesEl.childNodes], previousQuestion, filter: activeFilter, scroll: messagesEl.scrollTop,
+  };
+  previousQuestion = null;
+  messagesEl.replaceChildren(welcomeCard);
+  undoNotice.hidden = false;
+  undoTimer = setTimeout(dismissUndo, 10000);
+  chatInput.focus();
+});
+
+document.getElementById('undoClear').addEventListener('click', () => {
+  if (!clearedChat) return;
+  const saved = clearedChat;
+  dismissUndo();
+  document.querySelector('.nav-item[data-val="' + saved.filter + '"]').click();
+  previousQuestion = saved.previousQuestion;
+  messagesEl.replaceChildren(...saved.messages);
+  messagesEl.scrollTo({top: saved.scroll, behavior: 'instant'});
   chatInput.focus();
 });
 document.querySelectorAll('.nav-item').forEach(button => {
@@ -301,23 +462,29 @@ document.querySelectorAll('.nav-item').forEach(button => {
     });
     if (activeFilter !== button.dataset.val) previousQuestion = null;
     activeFilter = button.dataset.val;
+    showStarterQuestions();
     document.getElementById('breadcrumbFilter').textContent = button.textContent.trim();
     if (mobile.matches) closeSidebar();
   });
 });
-document.querySelectorAll('.prompt-item').forEach(button => {
-  button.addEventListener('click', () => {
-    if (mobile.matches) {
-      setSidebar(false);
-      chatInput.focus();
-    }
-    sendQuestion(button.dataset.q);
-  });
+lookupShortcut.addEventListener('click', () => {
+  resetVerseRequest();
+  const hasVerseFilter = activeFilter === 'gita' || activeFilter === 'ramayana';
+  if (hasVerseFilter) verseScripture.value = activeFilter;
+  updateVerseFields();
+  lookupDialog.appendChild(verseForm);
+  lookupDialog.showModal();
+  const firstField = activeFilter === 'ramayana' ? 'verseKanda' : 'verseChapter';
+  (hasVerseFilter ? document.getElementById(firstField) : verseScripture).focus();
 });
-document.getElementById('verseScripture').addEventListener('change', event => {
-  document.getElementById('kandaField').hidden = event.target.value !== 'ramayana';
+document.getElementById('closeLookup').addEventListener('click', closeLookup);
+lookupDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeLookup();
 });
-document.getElementById('verseForm').addEventListener('submit', event => { event.preventDefault(); lookupVerse(); });
+verseScripture.addEventListener('change', updateVerseFields);
+verseForm.addEventListener('input', resetVerseRequest);
+verseForm.addEventListener('submit', event => { event.preventDefault(); lookupVerse(); });
 modalClose.addEventListener('click', closeModal);
 verseModal.addEventListener('click', event => { if (event.target === verseModal) closeModal(); });
 document.addEventListener('keydown', event => {
@@ -336,5 +503,6 @@ document.addEventListener('keydown', event => {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
 });
+showStarterQuestions();
 setSidebar(!mobile.matches);
 loadStats();
