@@ -1,5 +1,7 @@
 **GitaRamayan ChatBot**
 
+**Live demo** [Open DharmaBot](https://dharmabot-nwv7.onrender.com)
+
 Ask questions about the supplied Bhagavad Gita, six Ramayana kandas, and Mahabharata character profiles. The Flask app retrieves passages with FAISS, keeps metadata in SQLite, and generates answers with validated passage citations. The same services power the web interface and CLI.
 
 **Corpus and references**
